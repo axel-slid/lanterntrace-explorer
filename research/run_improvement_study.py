@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Improved LanternTrace models, scored on the unchanged frozen benchmark.
+
+Two new models, both selected using first-report targets through 2023 only:
+
+  Activity-gravity kernel (mechanistic, three fitted exponents)
+      risk_i = [sum_j log(1 + reports_j,last year) exp(-alpha d_ij)]
+               * suitability_i^b * population_i^g1 * observer_effort_i^g2
+      Propagule pressure from actively reporting cells, times establishment
+      suitability, times the chance that a new population is noticed.
+
+  Activity hazard (statistical, five features, logistic regression)
+      transport reaction-diffusion risk, activity kernel, population,
+      observer effort, 45 km occupied neighbourhood.
+
+The 2024 and 2025 outcomes are never used for selection or fitting.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+
+import numpy as np
+import pandas as pd
+from scipy.ndimage import gaussian_filter
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+import improve_lib as L
+
+study = L.study
+RESULTS = L.HERE / "results" / "improvement"
+
+HAZARD_FEATURES = ["transport_risk", "k0.045_act", "log_pop", "log_effort", "local_45km"]
+HAZARD_C = 0.08          # published OG-RDE value, not retuned
+HAZARD_WEIGHT_CAP = 12.0  # published OG-RDE value, not retuned
+GRAVITY_GRID = {
+    "alpha": (.03, .045, .07, .1),
+    "source": ("occupied", "activity"),
+    "suitability_power": (0, .5, 1, 2),
+    "population_power": (0, .5, 1, 2, 3),
+    "effort_power": (0, .25, .5, 1),
+}
+
+
+def _unit(grid: np.ndarray) -> np.ndarray:
+    return grid / grid.max()
+
+
+def gravity_risk(origin: int, p: dict) -> np.ndarray:
+    d = L.data()
+    source = d.history[origin] if p["source"] == "occupied" else np.log1p(d.annual_counts[origin])
+    pressure = L.kernel_sum(source, L.exp_kernel(p["alpha"]))
+    suitability = np.sqrt(np.clip(d.cov["host"], 1e-3, 1) * np.clip(d.cov["climate"], 1e-3, 1))
+    population = _unit(np.log1p(gaussian_filter(L.population_grid(), 1.0)))
+    effort = _unit(np.log1p(L.host_effort_grid()))
+    return (pressure * suitability ** p["suitability_power"]
+            * (.05 + population) ** p["population_power"]
+            * (.05 + effort) ** p["effort_power"])
+
+
+def tune_gravity() -> tuple[dict, pd.DataFrame]:
+    rows = []
+    names = list(GRAVITY_GRID)
+    for values in itertools.product(*GRAVITY_GRID.values()):
+        p = dict(zip(names, values))
+        aps = [L.score(t, gravity_risk(t - 1, p))["ap"] for t in L.INNER_TARGETS]
+        rows.append({**p, "inner_mean_ap": float(np.mean(aps)), "inner_worst_ap": float(np.min(aps))})
+    table = pd.DataFrame(rows).sort_values(["inner_mean_ap", "inner_worst_ap"], ascending=False).reset_index(drop=True)
+    return {n: table.loc[0, n].item() if hasattr(table.loc[0, n], "item") else table.loc[0, n] for n in names}, table
+
+
+def hazard_fit_predict(Xtr, ytr, years, Xte):
+    weights = np.ones(len(ytr))
+    for year in np.unique(years):
+        m = years == year
+        scale = min(HAZARD_WEIGHT_CAP, math.sqrt(max((ytr[m] == 0).sum(), 1) / max((ytr[m] == 1).sum(), 1)))
+        weights[m & (ytr > 0)] = scale
+    model = make_pipeline(StandardScaler(), LogisticRegression(C=HAZARD_C, max_iter=3000))
+    model.fit(Xtr, ytr, logisticregression__sample_weight=weights)
+    hazard_fit_predict.last_model = model
+    return model.predict_proba(Xte)[:, 1]
+
+
+def hazard_grid(target: int) -> np.ndarray:
+    end = min(target, L.FROZEN_TRAINING_END)
+    Xtr, ytr, years = L.training_set(end, HAZARD_FEATURES)
+    Xte, _, _ = L.design(target, HAZARD_FEATURES)
+    return L.to_grid(target, hazard_fit_predict(Xtr, ytr, years, Xte))
+
+
+def all_scores(target: int, gravity_parameters: dict) -> dict[str, np.ndarray]:
+    d = L.data()
+    origin = target - 1
+    mask, _ = L.mask_and_truth(target)
+    scores = {
+        "Cook-2021 kernel": study.cook_2021_kernel(d.history[origin]),
+        "Eco-RD": study.eco_rd_risk(d, origin, 12, L.eco_parameters()),
+        "Covariate hazard": study.predict_ogrde(d, target, False, False, covariate_only=True,
+                                                training_end_year=min(target, L.FROZEN_TRAINING_END))[0],
+        "OG-RDE": study.predict_ogrde(d, target, False, False,
+                                      training_end_year=min(target, L.FROZEN_TRAINING_END))[0],
+        "Activity-gravity kernel": gravity_risk(origin, gravity_parameters),
+        "Activity hazard": hazard_grid(target),
+    }
+    scores["Hazard + gravity ensemble"] = (.5 * study.percentile_grid(scores["Activity hazard"], mask)
+                                           + .5 * study.percentile_grid(scores["Activity-gravity kernel"], mask))
+    return scores
+
+
+def paired_bootstrap(block_df: pd.DataFrame, reference: str, competitor: str, seed: int = 73491, n: int = 5000) -> dict:
+    wide = block_df.pivot_table(index=["year", "block"], columns="model", values="average_precision").dropna()
+    delta = (wide[reference] - wide[competitor]).rename("delta").reset_index()
+    blocks = delta["block"].unique()
+    rng = np.random.default_rng(seed)
+    by_block = {b: delta.loc[delta.block == b, "delta"].to_numpy() for b in blocks}
+    draws = np.empty(n)
+    for i in range(n):
+        sample = blocks[rng.integers(0, len(blocks), len(blocks))]
+        draws[i] = np.concatenate([by_block[b] for b in sample]).mean()
+    return {"reference": reference, "competitor": competitor,
+            "mean_delta_block_ap": float(delta["delta"].mean()),
+            "ci_low": float(np.quantile(draws, .025)), "ci_high": float(np.quantile(draws, .975)),
+            "probability_reference_better": float((draws > 0).mean()),
+            "paired_block_years": int(len(delta)), "unique_blocks": int(len(blocks))}
+
+
+def pooled_bootstrap(year_cells: dict, reference: str, competitor: str, seed: int = 73491, n: int = 5000) -> dict:
+    """Resample 2-degree blocks, recompute whole-domain AP per year, average the two years."""
+    rng = np.random.default_rng(seed)
+    blocks = np.unique(np.concatenate([v["block"] for v in year_cells.values()]))
+    draws = np.empty(n)
+    for i in range(n):
+        sample = blocks[rng.integers(0, len(blocks), len(blocks))]
+        deltas = []
+        for v in year_cells.values():
+            idx = np.concatenate([np.flatnonzero(v["block"] == b) for b in sample])
+            y = v["y"][idx]
+            if y.sum() == 0:
+                continue
+            deltas.append(average_precision_score(y, v[reference][idx]) - average_precision_score(y, v[competitor][idx]))
+        draws[i] = np.mean(deltas)
+    return {"reference": reference, "competitor": competitor,
+            "ci_low": float(np.quantile(draws, .025)), "ci_high": float(np.quantile(draws, .975)),
+            "probability_reference_better": float((draws > 0).mean())}
+
+
+def main() -> None:
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    d = L.data()
+    gravity_parameters, gravity_table = tune_gravity()
+    gravity_table.to_csv(RESULTS / "gravity_tuning.csv", index=False)
+
+    rows, block_rows, year_cells = [], [], {}
+    for target in L.INNER_TARGETS + L.FROZEN_TARGETS:
+        scores = all_scores(target, gravity_parameters)
+        mask, truth = L.mask_and_truth(target)
+        split = "holdout" if target in L.FROZEN_TARGETS else "selection"
+        for name, grid in scores.items():
+            rows.append({"split": split, "year": target, "model": name,
+                         "positives": int(truth[mask].sum()), "candidates": int(mask.sum()),
+                         **L.score(target, grid)})
+        if split == "holdout":
+            block_rows.extend(study.block_metrics(d, target, scores, mask, truth))
+            year_cells[target] = {"block": study.spatial_block_grid()[mask], "y": truth[mask],
+                                  **{name: grid[mask] for name, grid in scores.items()}}
+    metrics = pd.DataFrame(rows)
+    metrics.to_csv(RESULTS / "metrics.csv", index=False)
+    block_df = pd.DataFrame(block_rows)
+    block_df.to_csv(RESULTS / "holdout_block_metrics.csv", index=False)
+
+    summary = (metrics.groupby(["split", "model"])[["ap", "auc", "r5"]].mean()
+               .reset_index().sort_values(["split", "ap"], ascending=[True, False]))
+    summary.to_csv(RESULTS / "summary.csv", index=False)
+
+    comparisons = []
+    for reference in ("Activity hazard", "Activity-gravity kernel", "Hazard + gravity ensemble"):
+        for competitor in ("Covariate hazard", "Eco-RD", "Cook-2021 kernel", "OG-RDE"):
+            row = paired_bootstrap(block_df, reference, competitor)
+            pooled = pooled_bootstrap(year_cells, reference, competitor)
+            holdout = metrics[metrics.split == "holdout"].groupby("model")["ap"].mean()
+            row.update({"mean_delta_ap": float(holdout[reference] - holdout[competitor]),
+                        "pooled_ci_low": pooled["ci_low"], "pooled_ci_high": pooled["ci_high"],
+                        "pooled_probability_reference_better": pooled["probability_reference_better"]})
+            comparisons.append(row)
+    pd.DataFrame(comparisons).to_csv(RESULTS / "holdout_paired_comparisons.csv", index=False)
+
+    hazard_grid(2024)
+    model = hazard_fit_predict.last_model
+    coefficients = dict(zip(HAZARD_FEATURES, model[-1].coef_[0].round(4).tolist()))
+    (RESULTS / "summary.json").write_text(json.dumps({
+        "protocol": "selection on first-report targets 2020-2023; one frozen fit on targets 2018-2023; scored on 2024 and 2025",
+        "gravityParameters": gravity_parameters,
+        "hazardFeatures": HAZARD_FEATURES,
+        "hazardStandardizedCoefficients": coefficients,
+        "summary": summary.to_dict(orient="records"),
+        "holdoutPairedComparisons": comparisons,
+    }, indent=2) + "\n")
+    print(summary.to_string(index=False))
+    print(pd.DataFrame(comparisons).round(4).to_string(index=False))
+    print(gravity_parameters, coefficients)
+    print(metrics[metrics.split == "holdout"].round(4).to_string(index=False))
+
+
+if __name__ == "__main__":
+    main()
