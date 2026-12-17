@@ -31,6 +31,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import improve_lib as L
+import literature_baselines as B
 
 study = L.study
 RESULTS = L.HERE / "results" / "improvement"
@@ -93,12 +94,19 @@ def hazard_grid(target: int) -> np.ndarray:
     return L.to_grid(target, hazard_fit_predict(Xtr, ytr, years, Xte))
 
 
-def all_scores(target: int, gravity_parameters: dict) -> dict[str, np.ndarray]:
+INTERIM_TARGET = 2026  # records through 2 August 2026 only
+NEW_MODELS = ("Activity hazard", "Activity-gravity kernel", "Hazard + gravity ensemble")
+
+
+def all_scores(target: int, gravity_parameters: dict, literature: dict | None = None) -> dict[str, np.ndarray]:
     d = L.data()
     origin = target - 1
     mask, _ = L.mask_and_truth(target)
     scores = {
         "Cook-2021 kernel": study.cook_2021_kernel(d.history[origin]),
+        "Ruzzier-2025 transfer": study.ruzzier_2025_transfer(d, origin),
+        "Strombom-2024 form (published p)": B.strombom_risk(origin, B.STROMBOM_PUBLISHED),
+        **{name: B.BEST_CASE[name][0](origin, p) for name, p in (literature or {}).items()},
         "Eco-RD": study.eco_rd_risk(d, origin, 12, L.eco_parameters()),
         "Covariate hazard": study.predict_ogrde(d, target, False, False, covariate_only=True,
                                                 training_end_year=min(target, L.FROZEN_TRAINING_END))[0],
@@ -155,16 +163,20 @@ def main() -> None:
     gravity_parameters, gravity_table = tune_gravity()
     gravity_table.to_csv(RESULTS / "gravity_tuning.csv", index=False)
 
+    literature, literature_inner = {}, {}
+    for name, (risk_fn, grid) in B.BEST_CASE.items():
+        literature[name], literature_inner[name] = B.tune(risk_fn, grid)
+
     rows, block_rows, year_cells = [], [], {}
-    for target in L.INNER_TARGETS + L.FROZEN_TARGETS:
-        scores = all_scores(target, gravity_parameters)
+    for target in L.INNER_TARGETS + L.FROZEN_TARGETS + [INTERIM_TARGET]:
+        scores = all_scores(target, gravity_parameters, literature)
         mask, truth = L.mask_and_truth(target)
-        split = "holdout" if target in L.FROZEN_TARGETS else "selection"
+        split = "holdout" if target in L.FROZEN_TARGETS else "interim2026" if target == INTERIM_TARGET else "selection"
         for name, grid in scores.items():
             rows.append({"split": split, "year": target, "model": name,
                          "positives": int(truth[mask].sum()), "candidates": int(mask.sum()),
                          **L.score(target, grid)})
-        if split == "holdout":
+        if split != "selection":
             block_rows.extend(study.block_metrics(d, target, scores, mask, truth))
             year_cells[target] = {"block": study.spatial_block_grid()[mask], "y": truth[mask],
                                   **{name: grid[mask] for name, grid in scores.items()}}
@@ -177,16 +189,22 @@ def main() -> None:
                .reset_index().sort_values(["split", "ap"], ascending=[True, False]))
     summary.to_csv(RESULTS / "summary.csv", index=False)
 
+    competitors = [m for m in metrics.model.unique() if m not in NEW_MODELS]
     comparisons = []
-    for reference in ("Activity hazard", "Activity-gravity kernel", "Hazard + gravity ensemble"):
-        for competitor in ("Covariate hazard", "Eco-RD", "Cook-2021 kernel", "OG-RDE"):
-            row = paired_bootstrap(block_df, reference, competitor)
-            pooled = pooled_bootstrap(year_cells, reference, competitor)
-            holdout = metrics[metrics.split == "holdout"].groupby("model")["ap"].mean()
-            row.update({"mean_delta_ap": float(holdout[reference] - holdout[competitor]),
-                        "pooled_ci_low": pooled["ci_low"], "pooled_ci_high": pooled["ci_high"],
-                        "pooled_probability_reference_better": pooled["probability_reference_better"]})
-            comparisons.append(row)
+    for label, years in (("2024-2025", L.FROZEN_TARGETS), ("2026 interim", [INTERIM_TARGET]),
+                         ("2024-2026", L.FROZEN_TARGETS + [INTERIM_TARGET])):
+        cells = {y: year_cells[y] for y in years}
+        blocks_subset = block_df[block_df.year.isin(years)]
+        mean_ap = metrics[metrics.year.isin(years)].groupby("model")["ap"].mean()
+        for reference in NEW_MODELS:
+            for competitor in competitors:
+                row = {"years": label, **paired_bootstrap(blocks_subset, reference, competitor)}
+                pooled = pooled_bootstrap(cells, reference, competitor)
+                row.update({"reference_ap": float(mean_ap[reference]), "competitor_ap": float(mean_ap[competitor]),
+                            "mean_delta_ap": float(mean_ap[reference] - mean_ap[competitor]),
+                            "pooled_ci_low": pooled["ci_low"], "pooled_ci_high": pooled["ci_high"],
+                            "pooled_probability_reference_better": pooled["probability_reference_better"]})
+                comparisons.append(row)
     pd.DataFrame(comparisons).to_csv(RESULTS / "holdout_paired_comparisons.csv", index=False)
 
     hazard_grid(2024)
@@ -195,15 +213,20 @@ def main() -> None:
     (RESULTS / "summary.json").write_text(json.dumps({
         "protocol": "selection on first-report targets 2020-2023; one frozen fit on targets 2018-2023; scored on 2024 and 2025",
         "gravityParameters": gravity_parameters,
+        "literatureBestCaseParameters": literature,
+        "literatureBestCaseSelectionAP": literature_inner,
         "hazardFeatures": HAZARD_FEATURES,
         "hazardStandardizedCoefficients": coefficients,
         "summary": summary.to_dict(orient="records"),
         "holdoutPairedComparisons": comparisons,
     }, indent=2) + "\n")
     print(summary.to_string(index=False))
-    print(pd.DataFrame(comparisons).round(4).to_string(index=False))
+    c = pd.DataFrame(comparisons)
+    print(c[["years", "reference", "competitor", "competitor_ap", "mean_delta_ap", "pooled_ci_low", "pooled_ci_high",
+             "pooled_probability_reference_better", "ci_low", "ci_high"]].round(3).to_string(index=False))
     print(gravity_parameters, coefficients)
-    print(metrics[metrics.split == "holdout"].round(4).to_string(index=False))
+    print(metrics[metrics.split != "selection"].pivot(index="model", columns="year", values="ap").round(3).to_string())
+    print(literature, literature_inner)
 
 
 if __name__ == "__main__":
