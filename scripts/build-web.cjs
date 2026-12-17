@@ -32,6 +32,7 @@ async function build() {
     "generated/observations.js",
     "generated/model-results.js",
     "generated/frozen-benchmark.js",
+    "generated/improved-benchmark.js",
     "output/pdf/lanterntrace-frontier-forecasting.pdf",
   ];
 

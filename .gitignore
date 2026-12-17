@@ -11,6 +11,7 @@ generated/*
 !generated/observations.js
 !generated/model-results.js
 !generated/frozen-benchmark.js
+!generated/improved-benchmark.js
 .model-cache/*
 !.model-cache/ailanthus-altissima-ne.json
 !.model-cache/host-vegetation-ne.json

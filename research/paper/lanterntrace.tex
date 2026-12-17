@@ -31,7 +31,7 @@
 \maketitle
 
 \begin{abstract}
-\textbf{Rationale:} Understanding the advancing spotted lanternfly invasion front is important because surveillance and control are most useful before a new population becomes widely established. \textbf{Methods:} We developed Eco-RD, a reaction--diffusion model in which local growth and movement depend on climate and edible host vegetation. The model was fitted on 2019--2023 first-report data and frozen before evaluation on 2024 and 2025. \textbf{Results:} Eco-RD achieved mean average precision of 0.493, compared with 0.447 for a transferred Cook-2021 kernel, 0.343 for a transferred Ruzzier-2025 resistance-distance model, and 0.281 for distance alone. A flexible statistical covariate model remained higher at 0.511. \textbf{Conclusion:} Environmental resistance improved the selected published mechanistic baselines on this retrospective first-report task, but the model does not estimate absolute lanternfly abundance and has not yet been prospectively validated. LanternTrace provides a public, interpretable interface for examining these predictions.
+\textbf{Rationale:} Understanding the advancing spotted lanternfly invasion front is important because surveillance and control are most useful before a new population becomes widely established. \textbf{Methods:} We developed Eco-RD, a reaction--diffusion model in which local growth and movement depend on climate and edible host vegetation. The model was fitted on 2019--2023 first-report data and frozen before evaluation on 2024 and 2025. \textbf{Results:} Eco-RD achieved mean average precision of 0.493, compared with 0.447 for a transferred Cook-2021 kernel, 0.343 for a transferred Ruzzier-2025 resistance-distance model, and 0.281 for distance alone. A flexible statistical covariate model remained higher at 0.511. Two further models that weight each source cell by its recent report activity and add population and observer effort reached 0.540 (mechanistic kernel) and 0.542 (statistical hazard), exceeding every comparator, including PoPS with its published parameters (0.343) and a PoPS-form model re-fitted to this benchmark (0.490). \textbf{Conclusion:} Report activity and detection effort, more than climate or host vegetation, explain where the next first report appears. The gain is retrospective, concerns reports rather than insect abundance, and has not yet been prospectively validated. LanternTrace provides a public, interpretable interface for examining these predictions.
 \end{abstract}
 
 \section{Introduction}
@@ -42,7 +42,7 @@
 
 \textbf{Climate, edible vegetation, local dispersal, wind, and human transport can all influence spotted lanternfly spread.} Temperature and moisture affect establishment and phenology \cite{wakie2020,barker2025}; tree-of-heaven, grape, walnut, maple, and willow provide hosts of differing quality \cite{nixon2020}; and human-assisted movement produces long-distance jumps that local diffusion cannot explain \cite{ladin2023}. Wind may affect short-range movement, but the frozen benchmark in this paper isolates the two environmental surfaces that were available consistently across the domain: climate and host vegetation. The application's wind display is an exploratory sensitivity layer, not part of the fitted performance claim.
 
-\textbf{Previous spread models are informative but often emphasize distance, broad suitability, or transportation separately.} Cook and colleagues modeled invasion hazard using spatial proximity and population \cite{cook2021}. Ruzzier and colleagues combined climatic and host suitability with resistance distance and a published annual dispersal scale \cite{ruzzier2025}. PoPS incorporates local kernels and long-distance transportation processes \cite{jones2022}. These approaches establish strong precedents, but transferring any published model to a new grid, observation source, and prediction endpoint can change its performance.
+\textbf{Previous spread models are informative but often emphasize distance, broad suitability, or transportation separately.} Cook and colleagues modeled invasion hazard using spatial proximity and population \cite{cook2021}. Ruzzier and colleagues combined climatic and host suitability with resistance distance and a published annual dispersal scale \cite{ruzzier2025}. PoPS incorporates local kernels and long-distance transportation processes \cite{jones2022}. Str\"ombom and colleagues combined county adjacency with interstate, population, and garden-center terms \cite{strombom2024}. These approaches establish strong precedents, but transferring any published model to a new grid, observation source, and prediction endpoint can change its performance.
 
 \textbf{Here we present a mechanistic model and a machine-learning alternative that learn from known drivers without treating the observed range as the answer.} Eco-RD solves a reaction--diffusion update in which climate and edible host vegetation jointly control both establishment and resistance to movement. In parallel, OG-RDE fits a regularized statistical hazard using multiscale frontier, environmental, geographic, and simulated-physics features. The mechanistic model is intended to remain interpretable at the level of a single cell; the learned model asks how much predictive signal remains when those assumptions are relaxed.
 
@@ -102,6 +102,10 @@ Eco-RD diffusion $D$ & 0.28 month$^{-1}$ & Selected on 2019--2023 first reports 
 Eco-RD growth $r$ & 0.24 month$^{-1}$ & Selected on 2019--2023 first reports \\
 Host/climate powers & 1.0, 1.6 & Selected on 2019--2023 first reports \\
 Minimum conductivity & 0.08 & Numerical floor; prevents false hard barriers \\
+Activity kernel decay $\alpha$ & 0.045 km$^{-1}$ & Selected on 2020--2023; equals the Cook value \\
+Activity kernel $b,\gamma_P,\gamma_E$ & 0, 3, 0.25 & Selected on 2020--2023 first reports \\
+PoPS $\beta$, $\alpha_1$, $\gamma$ & 1.75, 25 m, 0.948 & Published posterior modes \cite{jones2022} \\
+PoPS rail distance & 5--1,000 km & Published posterior modes \cite{jones2022} \\
 Grid and time step & $0.2^\circ$, 1 month & Numerical design; not a biological constant \\
 \bottomrule
 \end{tabularx}
@@ -145,11 +149,26 @@ The first term preserves the existing state. The second spreads pressure between
   \label{fig:fit}
 \end{figure}
 
+\subsection{Activity-weighted models}
+
+\textbf{Two additional models treat reported cells as sources of unequal strength and treat a first report as an act of detection.} Every model above counts each previously reported cell equally. The activity-gravity kernel instead weights source cell $j$ by the logarithm of its reports in the origin year, $a_j$, and multiplies the resulting pressure by terms for the people available to notice a new population:
+\begin{equation}
+g_i=\Bigl[\sum_j \log(1+a_j)\,e^{-\alpha d_{ij}}\Bigr]\,
+S_i^{\,b}\,(0.05+P_i)^{\gamma_P}\,(0.05+E_i)^{\gamma_E},
+\end{equation}
+where $d_{ij}$ is distance in kilometers, $S_i$ is the geometric mean of host and climate scores, $P_i$ is normalized log county population (U.S. Census Vintage 2024 totals placed at county internal points and smoothed), and $E_i$ is the normalized log count of citizen-science host-plant records in the cell, used as an observer-effort proxy. A grid search on 2020--2023 targets selected $\alpha=0.045$ km$^{-1}$, which is the value published by Cook and colleagues, together with $b=0$, $\gamma_P=3$, and $\gamma_E=0.25$. The population exponent lies at the edge of the searched range.
+
+\textbf{The activity hazard is the statistical counterpart.} It is a regularized logistic regression on five predictors chosen by forward selection on the same 2020--2023 targets: the Transport RD pressure field, the activity kernel, population, observer effort, and the 45-km occupied neighborhood. Regularization and class weighting were left at the values already used for OG-RDE. Gradient-boosted alternatives scored lower on the selection years and were not carried forward. Both models were then scored on 2024 and 2025 exactly once.
+
+\subsection{Best-case literature comparators}
+
+\textbf{Each published model was also given its most favorable configuration on this benchmark.} A transferred constant can underperform simply because the grid, endpoint, or data source differs from the original study. We therefore kept each published functional form and re-fitted its free parameters on the 2020--2023 targets, the same data used to select our models: the Cook decay rate; the Ruzzier dispersal scale and resistance transform; a PoPS-form model with a natural Cauchy kernel, corridor dispersal, and host-limited establishment \cite{jones2022}; and the Str\"ombom adjacency-plus-corridor-population form \cite{strombom2024}. PoPS was additionally run with its published posterior modes, read from the parameter figure of Jones and colleagues: reproductive rate 1.75, natural dispersal scale 25 m, 94.8\% natural dispersal, and rail travel of 5--1,000 km. Its 5-km rasters, rail network, temperature index, and tree-of-heaven map were replaced by this study's grid, corridor layer, climate index, and host layer, so the result is a parameter transfer, not a replication.
+
 \subsection{Evaluation}
 
 \textbf{Evaluation ranks only cells that had not been reported before each target year.} Average precision (AP) is primary because new reports are rare relative to candidate cells. AP summarizes precision across all recall thresholds. We also report recall among the highest-ranked 5\% of eligible cells, representing a constrained survey budget. The frozen evaluation contains 110 positive cells among 1,250 candidates in 2024 and 139 positives among 1,140 candidates in 2025.
 
-\textbf{Spatial uncertainty was assessed with geographic blocks rather than random point splits.} The domain was partitioned into fixed $2^\circ\times2^\circ$ blocks, and 2,500 block-bootstrap samples preserved all repeated years within a sampled block. Because only two untouched years are available and occurrence data are presence-only, intervals are descriptive rather than a substitute for prospective surveillance.
+\textbf{Spatial uncertainty was assessed with geographic blocks rather than random point splits.} The domain was partitioned into fixed $2^\circ\times2^\circ$ blocks, and 2,500 block-bootstrap samples preserved all repeated years within a sampled block. Because only two untouched years are available and occurrence data are presence-only, intervals are descriptive rather than a substitute for prospective surveillance. For the activity models we additionally resampled blocks 5,000 times and recomputed whole-domain AP in each year, and we report two checks that no selection step used: the incomplete 2026 records (January to 2 August; 24 new cells among 1,001 candidates) and a widened domain ($35$--$47^\circ$N, $90$--$68^\circ$W) scored with unchanged parameters.
 
 \section{Results}
 
@@ -191,6 +210,40 @@ Distance only & 0.275 & 0.288 & 0.255 \\
   \label{fig:frozen}
 \end{figure}
 
+\subsection{Activity models and literature benchmark}
+
+\textbf{Weighting sources by report activity and adding detection effort gave the highest scores in both untouched years.} The activity-gravity kernel averaged 0.540 AP and the activity hazard 0.542, compared with 0.511 for the covariate hazard and 0.493 for Eco-RD (Table~\ref{tab:activity}). Re-fitting did not rescue the published forms: the Cook decay rate was already optimal at its published value, and the re-fitted Ruzzier, Str\"ombom, and PoPS forms reached 0.429, 0.424, and 0.490.
+
+\begin{table}[H]
+\centering
+\caption{Activity models against published models and their re-fitted best cases. The 2026 column covers records through 2 August 2026 only.}
+\label{tab:activity}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & 2024 AP & 2025 AP & 2026 AP & Mean R@5\% \\
+\midrule
+Activity hazard & 0.525 & 0.559 & 0.188 & 0.308 \\
+Activity-gravity kernel & 0.529 & 0.551 & 0.212 & 0.302 \\
+PoPS form, re-fitted & 0.473 & 0.507 & 0.198 & 0.286 \\
+Cook-2021, published and re-fitted & 0.435 & 0.458 & 0.145 & 0.234 \\
+Ruzzier-2025 form, re-fitted & 0.411 & 0.447 & 0.130 & 0.270 \\
+Str\"ombom-2024 form, re-fitted & 0.421 & 0.426 & 0.156 & 0.290 \\
+Str\"ombom-2024 form, published $p$ & 0.406 & 0.422 & 0.160 & 0.293 \\
+PoPS, published parameters & 0.310 & 0.376 & 0.132 & 0.175 \\
+Ruzzier-2025 transfer & 0.316 & 0.370 & 0.091 & 0.212 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The advantage over every published-parameter model is resolved; the advantage over the re-fitted PoPS form is not resolved in every test.} Across 2024--2026 the kernel's whole-domain AP exceeded Cook by 0.085 (95\% block-bootstrap interval 0.041 to 0.121), the published Str\"ombom form by 0.101 (0.062 to 0.139), the Ruzzier transfer by 0.172 (0.099 to 0.238), and PoPS with published parameters by 0.158 (0.096 to 0.211). Against the re-fitted PoPS form the kernel led in all three years and by 0.050 (0.009 to 0.097) over 2024--2025, but the incomplete 2026 slice could not separate the two, and the three-year interval was $-0.004$ to 0.075. On the widened domain, with no parameter changed, the kernel averaged 0.484 over 2024--2025 against 0.435 for the re-fitted PoPS form (difference 0.048, interval 0.006 to 0.092) and 0.317 for PoPS with published parameters.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{../figures/fig10_literature_benchmark.pdf}
+  \caption{Activity models against the literature. Left, mean AP on the frozen 2024--2025 replay; green bars are the activity models, red bars use published parameters, and gray bars are study-built or re-fitted models. Right, activity-gravity kernel AP minus each competitor across 2024--2026 with 95\% geographic-block bootstrap intervals.}
+  \label{fig:literature}
+\end{figure}
+
 \subsection{Spatial pattern of predictions}
 
 \textbf{The maps show useful concentration near the advancing front together with structured misses.} The model places high pressure around previously reported cells where host and climate conditions are favorable. Isolated first reports beyond the highest-risk contour remain difficult, consistent with unmodeled hitchhiking, uneven observation, or both. Smooth green regions are interpolated model pressure, whereas ringed points are reported evidence.
@@ -208,6 +261,10 @@ Distance only & 0.275 & 0.288 & 0.255 \\
 
 \textbf{The single-cell resistance definition makes the model easier to inspect but does not make the parameters directly biological.} A resistance of 12.5 means that the model's conductivity is one-twelfth-and-a-half of the ideal baseline; it does not mean that a lanternfly experiences 12.5 units of physical force or that arrival takes 12.5 years. Likewise, $D$ and $r$ are predictive coefficients at this grid and monthly time step. They cannot be converted into absolute flight speed, population growth, or insect counts without independent abundance data and calibration.
 
+\textbf{The activity models win by describing where reports are made, not by adding biology.} The selected kernel assigned zero weight to host and climate suitability, and its gain came from two changes: sources that generated many reports last year contribute more pressure, and destinations with more residents and more active observers are more likely to produce a first report. This is consistent with human-mediated spread \cite{ladin2023}, since people both carry the insect and report it, but the present data cannot separate the two roles. The models therefore rank the next citizen-science report better than any comparator; whether they rank the next biological arrival better requires survey data with recorded effort.
+
+\textbf{The literature comparison is a common-endpoint test, not a verdict on the original studies.} PoPS was calibrated on agency survey data at 5-km resolution with a rail network that this study does not have; at a 0.2-degree grid its 25-m natural dispersal scale leaves almost no between-cell movement, which depresses its transferred score. The re-fitted PoPS form is the fairer comparison, and it is the one model the activity kernel does not separate from in every test.
+
 \textbf{Wind and human transport are important next mechanisms, but they require separately validated inputs.} The current public app can display average wind vectors and exploratory advection, yet the frozen claim in this paper is based on climate and host vegetation. A climatological mean wind field cannot recover the timing of individual flight events, and human transport can produce jumps unrelated to prevailing wind. Future fitting should use versioned weather reanalysis, road and rail networks, freight or traffic flows, and held-out event dates to determine whether these terms improve prediction rather than merely making the animation more realistic.
 
 \textbf{Presence-only data remain the main limitation.} A first report is the first record available in the snapshot, not necessarily the first biological arrival. Reporting effort varies with population, publicity, agency programs, and access. The population-adjusted observed layer helps users interpret report intensity, but it cannot repair the forecast labels. Structured trap or inspection data with documented effort are needed to separate occupancy from detection and to calibrate probabilities.
@@ -218,16 +275,16 @@ Distance only & 0.275 & 0.288 & 0.255 \\
 
 \section{Conclusion}
 
-\textbf{LanternTrace moves spotted lanternfly prediction from a distance-only front toward an interpretable environmental spread model.} Eco-RD combines climate and edible host vegetation in a reaction--diffusion equation, fits six parameters before the holdout period, and ranks only cells that were previously unreported. On the frozen 2024--2025 replay, the model improved mean AP by 10.4\% over the transferred Cook-2021 kernel, 43.6\% over the transferred Ruzzier-2025 resistance-distance form, and 75.1\% over distance alone.
+\textbf{LanternTrace moves spotted lanternfly prediction from a distance-only front toward an interpretable environmental spread model.} Eco-RD combines climate and edible host vegetation in a reaction--diffusion equation, fits six parameters before the holdout period, and ranks only cells that were previously unreported. On the frozen 2024--2025 replay, the model improved mean AP by 10.4\% over the transferred Cook-2021 kernel, 43.6\% over the transferred Ruzzier-2025 resistance-distance form, and 75.1\% over distance alone. Weighting sources by report activity and adding population and observer effort raised mean AP further to 0.540--0.542, above every published-parameter model with resolved block-bootstrap intervals and above a re-fitted PoPS form in both complete holdout years.
 
-\textbf{The model is best understood as a transparent search-prioritization tool rather than a count forecast.} It does not estimate the number of lanternflies in a cell, its geographic intervals do not establish uniform superiority, and a flexible statistical control remains stronger. Prospective evaluation with documented survey effort, event-specific weather, and transportation data is the next step toward a more informed and defensible invasion digital twin.
+\textbf{The model is best understood as a transparent search-prioritization tool rather than a count forecast.} It does not estimate the number of lanternflies in a cell, its geographic intervals do not establish uniform superiority, and the best-performing models owe their advantage to report activity and detection effort, not to ecological mechanism. Prospective evaluation with documented survey effort, event-specific weather, and transportation data is the next step toward a more informed and defensible invasion digital twin.
 
 \section*{Data and code availability}
 
 The source code, locked-input manifests, generated tables, figures, tests, and application are available in the \href{https://github.com/axel-slid/lanterntrace-explorer}{public project repository}. The \href{https://www.alex-dils.com/lanterntrace/app/}{interactive LanternTrace map} is also publicly available. Third-party data retain their original licenses. A permanent archive DOI and GBIF derived-dataset DOI remain release tasks.
 
 {\footnotesize
-\begin{thebibliography}{12}
+\begin{thebibliography}{13}
 \setlength{\itemsep}{0pt}
 
 \bibitem{usda2025}
@@ -283,6 +340,12 @@ Jones, C. et al. (2022).
 Spotted lanternfly predicted to establish in California by 2033 without preventative management.
 \textit{Communications Biology} 5, 558.
 \href{https://doi.org/10.1038/s42003-022-03447-0}{doi:10.1038/s42003-022-03447-0}.
+
+\bibitem{strombom2024}
+Str\"ombom, D. et al. (2024).
+Modeling human activity-related spread of the spotted lanternfly (\textit{Lycorma delicatula}) in the US.
+\textit{PLoS ONE}.
+\href{https://arxiv.org/abs/2312.03338}{arXiv:2312.03338}.
 
 \bibitem{worldclim}
 Fick, S.E. and Hijmans, R.J. (2017).

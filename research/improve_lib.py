@@ -62,9 +62,18 @@ def distance_matrix_km() -> np.ndarray:
     return np.hypot(dx, dy).astype(np.float32)
 
 
+CENSUS_INPUTS = {
+    "co-est2024-alldata.csv": "https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/counties/totals/co-est2024-alldata.csv",
+    "2024_Gaz_counties_national.zip": "https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_counties_national.zip",
+}
+
+
 @functools.lru_cache(maxsize=1)
 def population_grid() -> np.ndarray:
     """County population (Census Vintage 2024) deposited at internal points."""
+    for name, url in CENSUS_INPUTS.items():
+        if not (CACHE / name).exists():
+            builder.download(url, CACHE / name)
     totals = {}
     with (CACHE / "co-est2024-alldata.csv").open(encoding="latin1", newline="") as handle:
         for row in csv.DictReader(handle):

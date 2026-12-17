@@ -30,7 +30,7 @@ for (const entry of files) {
   const rootEntry = `/${entry.split('/').filter(Boolean)[0]}`;
   assert.ok(allowedRoots.has(rootEntry), `unexpected top-level package entry: ${entry}`);
 }
-for (const required of ['/index.html', '/app.js', '/data.js', '/generated/model-results.js', '/generated/frozen-benchmark.js', '/generated/observations.js']) {
+for (const required of ['/index.html', '/app.js', '/data.js', '/generated/model-results.js', '/generated/frozen-benchmark.js', '/generated/improved-benchmark.js', '/generated/observations.js']) {
   assert.ok(files.has(required), `packaged runtime file is missing: ${required}`);
 }
 for (const forbidden of ['/research', '/.model-cache', '/docs', '/tmp', '/catboost_info']) {

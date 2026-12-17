@@ -5,11 +5,21 @@ const observationMetadata = observationBundle.metadata;
 const previewObservationPoints = observationPoints.filter((_, index) => index % 20 === 0);
 const modelBundle = window.LanternTraceModels || { metadata: {}, variants: [], topFive: [], models: {} };
 const benchmarkBundle = window.LanternTraceBenchmark || { metadata: {}, models: [], years: {} };
+const improvedBundle = window.LanternTraceImproved || { models: [], years: {}, kernelVersusLiterature: [] };
+// Merge the activity models and extra literature comparators into the frozen replay.
+improvedBundle.models.forEach((model) => {
+  const complete = Object.keys(benchmarkBundle.years).every((year) => improvedBundle.years?.[year]?.scores?.[model.id]);
+  if (!complete || benchmarkBundle.models.some((existing) => existing.id === model.id)) return;
+  benchmarkBundle.models.push(model);
+  Object.keys(benchmarkBundle.years).forEach((year) => {
+    benchmarkBundle.years[year].scores[model.id] = improvedBundle.years[year].scores[model.id];
+  });
+});
 const embedMode = new URLSearchParams(window.location.search).get('embed');
 const physicsEmbedMode = embedMode === 'physics' || embedMode === 'hero';
 const heroMapEmbedMode = embedMode === 'hero';
 let selectedModelId = modelBundle.defaultModel || modelBundle.topFive?.[0] || null;
-let selectedBenchmarkModelId = benchmarkBundle.models.find((model) => model.id === 'eco_rd')?.id || benchmarkBundle.models[0]?.id || null;
+let selectedBenchmarkModelId = benchmarkBundle.models.find((model) => model.id === 'activity_gravity_kernel')?.id || benchmarkBundle.models.find((model) => model.id === 'eco_rd')?.id || benchmarkBundle.models[0]?.id || null;
 let benchmarkYear = 2025;
 let activeLabMode = 'benchmark';
 let benchmarkComparisonEnabled = false;
@@ -29,11 +39,17 @@ const PLAYBACK_INTERVAL_MS = 120;
 const REDUCED_MOTION_PLAYBACK_INTERVAL_MS = 500;
 const modelColors = ['#78efb5', '#f2c96d', '#73b9ff', '#dd91f3', '#ff907d'];
 const benchmarkColors = {
+  activity_gravity_kernel: '#ffffff', activity_hazard: '#ffd1f0', pops_2022_published: '#ff6f91', pops_form_retuned: '#e8a0b4', strombom_2024_form: '#c9b27a',
   eco_rd: '#d8ff78', ruzzier_2025_transfer: '#ff8e72',
   covariate_hazard: '#73c9d5', og_rde: '#78efb5', transport_rd: '#f2c96d', climate_rd: '#73b9ff',
   fisher_kpp: '#a8d98b', full_mechanistic: '#d79b70', cook_2021_kernel: '#b18be3', distance_kernel: '#9ca8a2'
 };
 const benchmarkOwnership = {
+  activity_gravity_kernel: { label: 'OURS · BEST MECHANISTIC', className: 'ours primary', detail: 'report-activity pressure kernel times population and observer effort; three exponents selected on 2020–2023' },
+  activity_hazard: { label: 'OURS · BEST STATISTICAL', className: 'ours', detail: 'five-feature logistic hazard using report activity, population and observer effort; selected on 2020–2023' },
+  pops_2022_published: { label: 'PAST LITERATURE', className: 'literature', detail: 'PoPS with the Jones et al. 2022 published parameters, transferred to this grid and corridor layer' },
+  pops_form_retuned: { label: 'LITERATURE FORM · RETUNED', className: 'literature', detail: 'PoPS-form two-kernel model with parameters re-fitted on 2020–2023, its best case on this benchmark' },
+  strombom_2024_form: { label: 'LITERATURE FORM · RETUNED', className: 'literature', detail: 'Strömbom et al. 2024 adjacency plus corridor-population form, re-fitted on 2020–2023' },
   eco_rd: { label: 'OURS · PRIMARY PHYSICS', className: 'ours primary', detail: 'pre-2024-fitted climate and host-vegetation reaction-diffusion model' },
   ruzzier_2025_transfer: { label: 'PAST LITERATURE', className: 'literature', detail: 'transferred Ruzzier et al. 2025 resistance-distance comparator' },
   covariate_hazard: { label: 'OURS · CONTROL', className: 'ours', detail: 'study-built no-physics control' },
@@ -45,10 +61,11 @@ const benchmarkOwnership = {
   cook_2021_kernel: { label: 'PAST LITERATURE', className: 'literature', detail: 'transferred Cook et al. 2021 comparator' },
   distance_kernel: { label: 'SIMPLE BASELINE', className: 'baseline', detail: 'distance-only baseline' }
 };
-const benchmarkComparisonIds = ['eco_rd', 'covariate_hazard', 'og_rde', 'ruzzier_2025_transfer', 'cook_2021_kernel'];
+const benchmarkComparisonIds = ['activity_gravity_kernel', 'eco_rd', 'covariate_hazard', 'pops_form_retuned', 'cook_2021_kernel'].filter((id) => benchmarkBundle.models.some((model) => model.id === id));
 const benchmarkExplainModels = { past: 'cook_2021_kernel', ours: 'eco_rd', diffusion: 'fisher_kpp', climate: 'climate_rd' };
 const physicsModelIds = ['fisher_kpp', 'climate_rd', 'ruzzier_2025_transfer', 'eco_rd'];
 const physicsProfiles = {
+  activity_gravity_kernel: { short: 'ACTIVITY-GRAVITY · OURS', mechanism: 'report-activity pressure × population × observer effort', terms: 'Σ log(1+aⱼ) e^(−0.045 d) · P³ · E^0.25' },
   eco_rd: { short: 'ECO-RD · OURS', mechanism: 'fitted climate + host-vegetation reaction-diffusion', terms: '∇·(D H(C,V)∇u) + r H(C,V)u(1−u)' },
   ruzzier_2025_transfer: { short: 'RUZZIER-2025', mechanism: 'published resistance transform and annual dispersal scale', terms: 'exp(−cost distance / 25.418 km)' },
   fisher_kpp: { short: 'FISHER–KPP', mechanism: 'local diffusion + logistic growth', terms: 'D∇u + ru(1−u)' },

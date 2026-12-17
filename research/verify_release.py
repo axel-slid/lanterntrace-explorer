@@ -36,6 +36,13 @@ def main() -> None:
         assert payload["truthIndices"] and payload["eligibleIndices"]
         assert payload["top5CellCount"] > 0
         assert set(payload["scores"]) == {model["id"] for model in benchmark["models"]}
+    improved = load_window_json(ROOT / "generated/improved-benchmark.js", "LanternTraceImproved")
+    assert {model["id"] for model in improved["models"]} >= {"activity_gravity_kernel", "activity_hazard", "pops_2022_published"}
+    grid_cells = benchmark["metadata"]["grid"]["rows"] * benchmark["metadata"]["grid"]["columns"]
+    for year in ("2024", "2025"):
+        assert set(improved["years"][year]["scores"]) == {model["id"] for model in improved["models"]}
+        assert all(len(scores) == grid_cells for scores in improved["years"][year]["scores"].values())
+    assert improved["kernelVersusLiterature"]
     assert len(display["variants"]) == 20 and len(display["topFive"]) == 5
     assert all(len(display["models"][model]["backcastFrames"]) == 84 for model in display["topFive"])
 

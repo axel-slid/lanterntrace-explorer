@@ -158,6 +158,89 @@ def pooled_bootstrap(year_cells: dict, reference: str, competitor: str, seed: in
             "probability_reference_better": float((draws > 0).mean())}
 
 
+APP_MODELS = {
+    "Activity-gravity kernel": "activity_gravity_kernel",
+    "Activity hazard": "activity_hazard",
+    "PoPS (published parameters)": "pops_2022_published",
+    "PoPS form (retuned)": "pops_form_retuned",
+    "Strombom-2024 form (retuned)": "strombom_2024_form",
+}
+
+
+def export_app_benchmark(metrics: pd.DataFrame, block_df: pd.DataFrame, year_scores: dict, comparisons: list) -> None:
+    """Write generated/improved-benchmark.js, merged by the app into the frozen replay."""
+    blocks = block_df[block_df.year.isin(L.FROZEN_TARGETS)]
+    block_summary = study.bootstrap_summary(blocks).set_index("model")
+    models = []
+    for name, model_id in APP_MODELS.items():
+        annual = metrics[metrics.model == name].set_index("year")
+        eco = paired_bootstrap(blocks, name, "Eco-RD", n=2500)
+        models.append({
+            "id": model_id, "name": name,
+            "metrics": {str(y): {"averagePrecision": round(float(annual.loc[y, "ap"]), 6),
+                                 "recallAt5Pct": round(float(annual.loc[y, "r5"]), 6)} for y in L.FROZEN_TARGETS},
+            "blockAveragePrecision": round(float(block_summary.loc[name, "block_ap_mean"]), 6),
+            "blockInterval": [round(float(block_summary.loc[name, "block_ap_low"]), 6),
+                              round(float(block_summary.loc[name, "block_ap_high"]), 6)],
+            "ecoRdDifference": {"mean": round(eco["mean_delta_block_ap"], 6),
+                                "interval": [round(eco["ci_low"], 6), round(eco["ci_high"], 6)],
+                                "meaning": f"{name} minus Eco-RD within-block AP"},
+        })
+    years = {}
+    for year in L.FROZEN_TARGETS:
+        mask, _ = L.mask_and_truth(year)
+        years[str(year)] = {"scores": {
+            model_id: np.round(study.percentile_grid(year_scores[year][name], mask).ravel(), 4).tolist()
+            for name, model_id in APP_MODELS.items()}}
+    literature = [
+        {k: (round(v, 4) if isinstance(v, float) else v) for k, v in row.items()
+         if k in ("years", "competitor", "competitor_ap", "reference_ap", "mean_delta_ap", "pooled_ci_low",
+                  "pooled_ci_high", "pooled_probability_reference_better")}
+        for row in comparisons if row["reference"] == "Activity-gravity kernel"
+    ]
+    payload = {
+        "metadata": {
+            "title": "Activity models and literature benchmark",
+            "selection": "features, model family and parameters chosen on 2020-2023 first-report targets only",
+            "targets": L.FROZEN_TARGETS,
+            "source": "research/run_improvement_study.py; research/results/improvement/",
+        },
+        "models": models, "years": years, "kernelVersusLiterature": literature,
+    }
+    text = "window.LanternTraceImproved = " + json.dumps(payload, separators=(",", ":"), allow_nan=False) + ";\n"
+    (L.ROOT / "generated" / "improved-benchmark.js").write_text(text)
+
+
+def make_figure(metrics: pd.DataFrame, comparisons: list) -> None:
+    import matplotlib.pyplot as plt
+    study.set_plot_style()
+    holdout = metrics[metrics.year.isin(L.FROZEN_TARGETS)].groupby("model")["ap"].mean().sort_values()
+    holdout = holdout.drop(index=["Hazard + gravity ensemble", "Cook-2021 form (retuned)"], errors="ignore")
+    new, published = "#176B55", "#C8553D"
+    colors = [new if m in ("Activity hazard", "Activity-gravity kernel")
+              else published if ("published" in m or "transfer" in m or m == "Cook-2021 kernel") else "#9AA5A0"
+              for m in holdout.index]
+    fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.5), gridspec_kw={"width_ratios": [1.15, 1]})
+    axes[0].barh(holdout.index, holdout.values, color=colors)
+    for y, value in enumerate(holdout.values):
+        axes[0].text(value + .005, y, f"{value:.3f}", va="center", fontsize=7)
+    axes[0].set_xlim(0, .62)
+    axes[0].set_xlabel("Mean AP, frozen 2024-2025")
+    axes[0].set_title("Annual ranking performance", loc="left")
+    rows = [r for r in comparisons if r["reference"] == "Activity-gravity kernel" and r["years"] == "2024-2026"
+            and r["competitor"] not in ("Cook-2021 form (retuned)",)]
+    rows.sort(key=lambda r: r["mean_delta_ap"])
+    for y, r in enumerate(rows):
+        axes[1].plot([r["pooled_ci_low"], r["pooled_ci_high"]], [y, y], color="#333333", lw=1.2)
+        axes[1].plot(r["mean_delta_ap"], y, "o", color=new, ms=4)
+    axes[1].axvline(0, color="#999999", lw=.8, ls="--")
+    axes[1].set_yticks(range(len(rows)), [r["competitor"] for r in rows], fontsize=7)
+    axes[1].set_xlabel("Kernel AP minus competitor AP, 2024-2026\n(95% geographic-block bootstrap)")
+    axes[1].set_title("Paired advantage", loc="left")
+    fig.tight_layout()
+    study.save_figure(fig, "fig10_literature_benchmark")
+
+
 def main() -> None:
     RESULTS.mkdir(parents=True, exist_ok=True)
     d = L.data()
@@ -168,7 +251,7 @@ def main() -> None:
     for name, (risk_fn, grid) in B.BEST_CASE.items():
         literature[name], literature_inner[name] = B.tune(risk_fn, grid)
 
-    rows, block_rows, year_cells = [], [], {}
+    rows, block_rows, year_cells, year_scores = [], [], {}, {}
     for target in L.INNER_TARGETS + L.FROZEN_TARGETS + [INTERIM_TARGET]:
         scores = all_scores(target, gravity_parameters, literature)
         mask, truth = L.mask_and_truth(target)
@@ -177,6 +260,7 @@ def main() -> None:
             rows.append({"split": split, "year": target, "model": name,
                          "positives": int(truth[mask].sum()), "candidates": int(mask.sum()),
                          **L.score(target, grid)})
+        year_scores[target] = scores
         if split != "selection":
             block_rows.extend(study.block_metrics(d, target, scores, mask, truth))
             year_cells[target] = {"block": study.spatial_block_grid()[mask], "y": truth[mask],
@@ -207,6 +291,9 @@ def main() -> None:
                             "pooled_probability_reference_better": pooled["probability_reference_better"]})
                 comparisons.append(row)
     pd.DataFrame(comparisons).to_csv(RESULTS / "holdout_paired_comparisons.csv", index=False)
+
+    export_app_benchmark(metrics, block_df, year_scores, comparisons)
+    make_figure(metrics, comparisons)
 
     hazard_grid(2024)
     model = hazard_fit_predict.last_model

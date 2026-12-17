@@ -66,12 +66,12 @@
             <div class="benchmark-year" role="group" aria-label="Frozen evaluation year"><button type="button" data-benchmark-year="2024">2024</button><button class="active" type="button" data-benchmark-year="2025">2025</button></div>
             <button id="physics-view-inline" class="compare-models-inline physics-view-inline" type="button" aria-pressed="false"><span class="compare-icon">∿</span><span><b>Physics field view</b><small>Animated pressure surface + local gradient vectors</small></span><em>OFF</em></button>
             <button id="explain-benchmark-inline" class="compare-models-inline explain-result-inline active" type="button" aria-pressed="true"><span class="compare-icon">Δ</span><span><b>Explain past literature → ours</b><small>Cook-2021 → Eco-RD (OURS) · regional changes + physics trace</small></span><em>ON</em></button>
-            <button id="compare-benchmark-inline" class="compare-models-inline" type="button" aria-pressed="false"><span class="compare-icon">≋</span><span><b>Compare top-5% allocations</b><small>OG-RDE, covariate, Transport RD, and Cook-2021</small></span><em>OFF</em></button>
+            <button id="compare-benchmark-inline" class="compare-models-inline" type="button" aria-pressed="false"><span class="compare-icon">≋</span><span><b>Compare top-5% allocations</b><small>Activity-gravity, Eco-RD, covariate, PoPS form, Cook-2021</small></span><em>OFF</em></button>
             <div id="benchmark-explanation" class="benchmark-explanation" aria-live="polite"></div>
             <div id="benchmark-ranking" class="model-ranking benchmark-ranking" aria-label="Frozen first-report model comparisons"></div>
             <div id="benchmark-detail" class="model-detail"></div>
             <div class="map-key" aria-label="Frozen evaluation map legend"><span><i class="risk"></i>relative rank</span><span><i class="allocation"></i>top 5%</span><span><i class="truth"></i>first reports</span></div>
-            <a class="paper-link" href="./output/pdf/lanterntrace-frontier-forecasting.pdf" target="_blank" rel="noopener">Read the 11-page methods paper ↗</a>
+            <a class="paper-link" href="./output/pdf/lanterntrace-frontier-forecasting.pdf" target="_blank" rel="noopener">Read the methods paper ↗</a>
             <p class="small-note">AP and R@5% evaluate first reports among previously unreported cells. Scores are relative rankings, not occupancy probabilities. This replay is post-hoc and not independent field validation.</p>
           </div>
           <div id="scenario-lab-panel" class="hidden" role="tabpanel" aria-labelledby="scenario-mode">
@@ -144,6 +144,7 @@
     <script src="./generated/observations.js"></script>
     <script src="./generated/model-results.js"></script>
     <script src="./generated/frozen-benchmark.js"></script>
+    <script src="./generated/improved-benchmark.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
