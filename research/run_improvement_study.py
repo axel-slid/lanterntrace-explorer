@@ -105,6 +105,7 @@ def all_scores(target: int, gravity_parameters: dict, literature: dict | None = 
     scores = {
         "Cook-2021 kernel": study.cook_2021_kernel(d.history[origin]),
         "Ruzzier-2025 transfer": study.ruzzier_2025_transfer(d, origin),
+        "PoPS (published parameters)": B.pops_published_risk(origin),
         "Strombom-2024 form (published p)": B.strombom_risk(origin, B.STROMBOM_PUBLISHED),
         **{name: B.BEST_CASE[name][0](origin, p) for name, p in (literature or {}).items()},
         "Eco-RD": study.eco_rd_risk(d, origin, 12, L.eco_parameters()),

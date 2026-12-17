@@ -56,6 +56,7 @@ def main() -> None:
         scores = {
             "Activity-gravity kernel": R.gravity_risk(origin, frozen["gravityParameters"]),
             "Cook-2021 kernel": study.cook_2021_kernel(d.history[origin]),
+            "PoPS (published parameters)": B.pops_published_risk(origin),
             "Strombom-2024 form (published p)": B.strombom_risk(origin, B.STROMBOM_PUBLISHED),
             **{name: B.BEST_CASE[name][0](origin, p) for name, p in lit.items() if "Cook" not in name},
         }

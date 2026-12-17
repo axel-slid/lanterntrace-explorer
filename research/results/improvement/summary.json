@@ -137,6 +137,13 @@
     },
     {
       "split": "holdout",
+      "model": "PoPS (published parameters)",
+      "ap": 0.3432183716006044,
+      "auc": 0.8543256027703208,
+      "r5": 0.17459123610202748
+    },
+    {
+      "split": "holdout",
       "model": "Ruzzier-2025 transfer",
       "ap": 0.3431293455885456,
       "auc": 0.8169505752987388,
@@ -210,6 +217,13 @@
       "model": "Cook-2021 kernel",
       "ap": 0.14472815096259203,
       "auc": 0.8164022517911975,
+      "r5": 0.25
+    },
+    {
+      "split": "interim2026",
+      "model": "PoPS (published parameters)",
+      "ap": 0.1315556126198816,
+      "auc": 0.8093227567383146,
       "r5": 0.25
     },
     {
@@ -323,6 +337,13 @@
       "ap": 0.35296020099372793,
       "auc": 0.8810479187925065,
       "r5": 0.35175725141321473
+    },
+    {
+      "split": "selection",
+      "model": "PoPS (published parameters)",
+      "ap": 0.2988946185784341,
+      "auc": 0.8977083798438824,
+      "r5": 0.17406866833472337
     }
   ],
   "holdoutPairedComparisons": [
@@ -359,6 +380,23 @@
       "pooled_ci_low": 0.07958143828440416,
       "pooled_ci_high": 0.2832940927244853,
       "pooled_probability_reference_better": 0.9994
+    },
+    {
+      "years": "2024-2025",
+      "reference": "Activity hazard",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05689629871268132,
+      "ci_low": 0.007058558618047693,
+      "ci_high": 0.10882227064680192,
+      "probability_reference_better": 0.9874,
+      "paired_block_years": 31,
+      "unique_blocks": 17,
+      "reference_ap": 0.5418911704980847,
+      "competitor_ap": 0.3432183716006044,
+      "mean_delta_ap": 0.19867279889748024,
+      "pooled_ci_low": 0.12695689146201683,
+      "pooled_ci_high": 0.25918637924734406,
+      "pooled_probability_reference_better": 1.0
     },
     {
       "years": "2024-2025",
@@ -533,6 +571,23 @@
     {
       "years": "2024-2025",
       "reference": "Activity-gravity kernel",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05816511191975792,
+      "ci_low": -0.0047386793614343295,
+      "ci_high": 0.12348599081973036,
+      "probability_reference_better": 0.9652,
+      "paired_block_years": 31,
+      "unique_blocks": 17,
+      "reference_ap": 0.540029996243533,
+      "competitor_ap": 0.3432183716006044,
+      "mean_delta_ap": 0.19681162464292856,
+      "pooled_ci_low": 0.12329973556384813,
+      "pooled_ci_high": 0.2642975046674467,
+      "pooled_probability_reference_better": 1.0
+    },
+    {
+      "years": "2024-2025",
+      "reference": "Activity-gravity kernel",
       "competitor": "Strombom-2024 form (published p)",
       "mean_delta_block_ap": 0.10561906047757784,
       "ci_low": 0.05697916583378321,
@@ -699,6 +754,23 @@
       "pooled_ci_low": 0.07180100516201493,
       "pooled_ci_high": 0.28976048024789164,
       "pooled_probability_reference_better": 0.9994
+    },
+    {
+      "years": "2024-2025",
+      "reference": "Hazard + gravity ensemble",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05555746895853271,
+      "ci_low": -0.003287851763689478,
+      "ci_high": 0.11663636874669425,
+      "probability_reference_better": 0.967,
+      "paired_block_years": 31,
+      "unique_blocks": 17,
+      "reference_ap": 0.5415422222614256,
+      "competitor_ap": 0.3432183716006044,
+      "mean_delta_ap": 0.19832385066082114,
+      "pooled_ci_low": 0.12588963035787076,
+      "pooled_ci_high": 0.2619900884152206,
+      "pooled_probability_reference_better": 1.0
     },
     {
       "years": "2024-2025",
@@ -873,6 +945,23 @@
     {
       "years": "2026 interim",
       "reference": "Activity hazard",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.0596312963480453,
+      "ci_low": -0.050456490299880676,
+      "ci_high": 0.16682070018146097,
+      "probability_reference_better": 0.8578,
+      "paired_block_years": 9,
+      "unique_blocks": 9,
+      "reference_ap": 0.18815652627713464,
+      "competitor_ap": 0.1315556126198816,
+      "mean_delta_ap": 0.05660091365725303,
+      "pooled_ci_low": -0.11514828214315784,
+      "pooled_ci_high": 0.22864033446857177,
+      "pooled_probability_reference_better": 0.7798
+    },
+    {
+      "years": "2026 interim",
+      "reference": "Activity hazard",
       "competitor": "Strombom-2024 form (published p)",
       "mean_delta_block_ap": 0.037895720272380626,
       "ci_low": -0.023317670382621343,
@@ -1039,6 +1128,23 @@
       "pooled_ci_low": -0.02286427713922798,
       "pooled_ci_high": 0.2985796326131479,
       "pooled_probability_reference_better": 0.9488
+    },
+    {
+      "years": "2026 interim",
+      "reference": "Activity-gravity kernel",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05859913723734863,
+      "ci_low": -0.05206782929005152,
+      "ci_high": 0.16962805920868246,
+      "probability_reference_better": 0.8486,
+      "paired_block_years": 9,
+      "unique_blocks": 9,
+      "reference_ap": 0.21217794287713684,
+      "competitor_ap": 0.1315556126198816,
+      "mean_delta_ap": 0.08062233025725524,
+      "pooled_ci_low": -0.1271063809077246,
+      "pooled_ci_high": 0.2788839820688726,
+      "pooled_probability_reference_better": 0.7978
     },
     {
       "years": "2026 interim",
@@ -1213,6 +1319,23 @@
     {
       "years": "2026 interim",
       "reference": "Hazard + gravity ensemble",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.06890656728497616,
+      "ci_low": -0.03591446802993472,
+      "ci_high": 0.17525100917358455,
+      "probability_reference_better": 0.8984,
+      "paired_block_years": 9,
+      "unique_blocks": 9,
+      "reference_ap": 0.21566247263416063,
+      "competitor_ap": 0.1315556126198816,
+      "mean_delta_ap": 0.08410686001427903,
+      "pooled_ci_low": -0.11806188897597368,
+      "pooled_ci_high": 0.2720966326452099,
+      "pooled_probability_reference_better": 0.8074
+    },
+    {
+      "years": "2026 interim",
+      "reference": "Hazard + gravity ensemble",
       "competitor": "Strombom-2024 form (published p)",
       "mean_delta_block_ap": 0.04717099120931146,
       "ci_low": -0.005492764347301217,
@@ -1378,6 +1501,23 @@
       "mean_delta_ap": 0.1648512291237852,
       "pooled_ci_low": 0.10255633036187849,
       "pooled_ci_high": 0.21992557435952814,
+      "pooled_probability_reference_better": 1.0
+    },
+    {
+      "years": "2024-2026",
+      "reference": "Activity hazard",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.057511673180638226,
+      "ci_low": 0.01634065087494512,
+      "ci_high": 0.09529648771987932,
+      "probability_reference_better": 0.994,
+      "paired_block_years": 40,
+      "unique_blocks": 17,
+      "reference_ap": 0.4239796224244346,
+      "competitor_ap": 0.27266411860703016,
+      "mean_delta_ap": 0.15131550381740444,
+      "pooled_ci_low": 0.09333034416253327,
+      "pooled_ci_high": 0.20164328135150275,
       "pooled_probability_reference_better": 1.0
     },
     {
@@ -1553,6 +1693,23 @@
     {
       "years": "2024-2026",
       "reference": "Activity-gravity kernel",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05826276761621583,
+      "ci_low": 0.0059231151176910996,
+      "ci_high": 0.10646031742744898,
+      "probability_reference_better": 0.983,
+      "paired_block_years": 40,
+      "unique_blocks": 17,
+      "reference_ap": 0.4307459784547343,
+      "competitor_ap": 0.27266411860703016,
+      "mean_delta_ap": 0.15808185984770412,
+      "pooled_ci_low": 0.09551501184889492,
+      "pooled_ci_high": 0.21136150751289484,
+      "pooled_probability_reference_better": 1.0
+    },
+    {
+      "years": "2024-2026",
+      "reference": "Activity-gravity kernel",
       "competitor": "Strombom-2024 form (published p)",
       "mean_delta_block_ap": 0.09014907313150172,
       "ci_low": 0.05360073587936876,
@@ -1718,6 +1875,23 @@
       "mean_delta_ap": 0.17378724575168786,
       "pooled_ci_low": 0.10330657109830194,
       "pooled_ci_high": 0.23414328474354673,
+      "pooled_probability_reference_better": 1.0
+    },
+    {
+      "years": "2024-2026",
+      "reference": "Hazard + gravity ensemble",
+      "competitor": "PoPS (published parameters)",
+      "mean_delta_block_ap": 0.05856101608198248,
+      "ci_low": 0.008425348959274928,
+      "ci_high": 0.10478434104412086,
+      "probability_reference_better": 0.9876,
+      "paired_block_years": 40,
+      "unique_blocks": 17,
+      "reference_ap": 0.43291563905233726,
+      "competitor_ap": 0.27266411860703016,
+      "mean_delta_ap": 0.1602515204453071,
+      "pooled_ci_low": 0.0963602237814345,
+      "pooled_ci_high": 0.21048885677576532,
       "pooled_probability_reference_better": 1.0
     },
     {
