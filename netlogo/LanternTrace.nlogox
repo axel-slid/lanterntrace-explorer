@@ -342,6 +342,11 @@ to write-equation
     output-print "H host, C climate, T corridor, U urban, G4 = Gaussian blur (sigma 4 cells)"
   ]
 end
+
+; runs when the model opens, so the map and cells show right away
+to startup
+  setup
+end
 ]]></code>
   <widgets>
     <view x="305" wrappingAllowedX="false" y="10" frameRate="30.0" minPycor="0" height="504" showTickCounter="true" patchSize="10.0" fontSize="10" wrappingAllowedY="false" width="704" tickCounterLabel="months" maxPycor="49" updateMode="1" maxPxcor="69" minPxcor="0"></view>
