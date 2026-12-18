@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LanternTrace physics simulator</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.css" />
+  <style>
+    :root { --bg: #0d1412; --panel: #131c19; --line: #26332f; --text: #e6efe9; --muted: #8fa39a; --accent: #d8ff78; --hot: #ff9a52; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; }
+    #app { display: grid; grid-template-columns: 400px 1fr; height: 100%; }
+    aside { overflow-y: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 16px 18px 40px; }
+    #map { position: relative; }
+    h1 { font-size: 17px; margin: 0 0 2px; }
+    h2 { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; font-weight: 600; }
+    .sub { color: var(--muted); margin: 0 0 6px; }
+    select, button { background: #1b2622; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font: inherit; }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); color: #10170f; border-color: var(--accent); font-weight: 600; }
+    .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .row > select { flex: 1; }
+    #clock { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 600; margin-top: 8px; }
+    .eq { background: #0f1714; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: "STIX Two Math", "Cambria Math", Georgia, serif; font-size: 15px; line-height: 1.7; }
+    .eq .def { font-size: 13px; color: var(--muted); }
+    .eq .off { opacity: .28; text-decoration: line-through; }
+    .eq b { color: var(--accent); font-weight: 600; }
+    .terms label { display: inline-flex; gap: 5px; align-items: center; margin: 0 10px 4px 0; }
+    .slider { display: grid; grid-template-columns: 120px 1fr 52px; gap: 8px; align-items: center; margin: 4px 0; }
+    .slider span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    input[type=range] { width: 100%; accent-color: var(--accent); }
+    .score { font-size: 24px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+    table.cell { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    table.cell td { padding: 2px 0; border-bottom: 1px solid var(--line); }
+    table.cell td:last-child { text-align: right; }
+    .legend { position: absolute; right: 14px; bottom: 30px; background: rgba(13,20,18,.88); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; z-index: 2; }
+    .bar { width: 180px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, #2b5a4a, #c9e86a, #ffb25a, #ff5a3c); margin: 4px 0; }
+    .key { display: inline-block; width: 10px; height: 10px; border: 2px solid; margin-right: 4px; vertical-align: -1px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside>
+      <h1>LanternTrace physics simulator</h1>
+      <p class="sub">The study's equations, run on its 0.2° grid. Same code paths and numbers as <code>research/</code>.</p>
+
+      <h2>Model and start year</h2>
+      <div class="row">
+        <select id="model">
+          <option value="fisher">Fisher-KPP</option>
+          <option value="climate">Climate RD</option>
+          <option value="transport">Transport RD</option>
+          <option value="full">Full mechanistic</option>
+          <option value="eco_rd" selected>Eco-RD (fitted)</option>
+          <option value="gravity">Activity-gravity kernel</option>
+        </select>
+        <select id="origin"></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="play" class="primary">▶ Play</button>
+        <button id="step">Step</button>
+        <button id="reset">Reset</button>
+        <label class="muted"><input id="fast" type="checkbox" /> fast</label>
+      </div>
+      <div id="clock"></div>
+
+      <h2>Equation</h2>
+      <div id="equation" class="eq"></div>
+      <div id="terms" class="terms" style="margin-top:8px"></div>
+
+      <h2>Parameters <button id="defaults" style="float:right;padding:2px 8px;font-size:11px">fitted values</button></h2>
+      <div id="sliders"></div>
+
+      <h2>Score</h2>
+      <div><span id="ap" class="score">–</span> <span class="muted">average precision</span></div>
+      <div id="apNote" class="muted"></div>
+
+      <h2>Map layers</h2>
+      <div class="terms">
+        <label><input id="showGrid" type="checkbox" checked /> grid cells</label>
+        <label><input id="showKnown" type="checkbox" checked /> reported by start</label>
+        <label><input id="showTarget" type="checkbox" checked /> new reports in target year</label>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <span class="muted">Background</span>
+        <select id="background">
+          <option value="">none</option>
+          <option value="host">host trees (H)</option>
+          <option value="climate">climate (C)</option>
+          <option value="corridor">transport corridors</option>
+          <option value="urban">urban</option>
+          <option value="population">population (P)</option>
+          <option value="effort">observer effort (E)</option>
+        </select>
+      </div>
+
+      <h2>Cell under cursor</h2>
+      <div id="cell" class="muted">Hover a cell on the map.</div>
+    </aside>
+    <div id="map">
+      <div class="legend">
+        <div id="legendTitle">density u</div>
+        <div class="bar"></div>
+        <div class="row" style="justify-content:space-between"><span>0</span><span>1</span></div>
+        <div style="margin-top:6px"><span class="key" style="border-color:#ffffff"></span>reported by start
+          <br /><span class="key" style="border-color:#ff5ad2"></span>new reports in target year</div>
+      </div>
+    </div>
+  </div>
+  <script src="https://unpkg.com/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+  <script src="./sim-data.js"></script>
+  <script src="./model.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -33,6 +33,14 @@ Append `?embed=physics` to the browser build URL for a focused OG-RDE physics ma
 
 The clean checkout includes the frozen 2024–2025 benchmark, exploratory monthly display models, and checksum-locked occurrence-point snapshot used in the report. Tested development environment: macOS arm64, Node 25, npm 11, and Python 3.13. Node 22+ is recommended.
 
+## Physics simulator
+
+```bash
+npm run simulator
+```
+
+Then open http://localhost:8000/simulator/. It runs the study's equations (Fisher-KPP, Climate RD, Transport RD, Full mechanistic, Eco-RD, Activity-gravity kernel) on the 0.2° grid over a map, month by month, shows each equation with its live parameter values, and scores the result against the next year's first reports. `npm run simulator:check` confirms the JavaScript port matches the Python study code; `research/export_simulator_data.py` regenerates `simulator/sim-data.js`.
+
 For a full local model rebuild:
 
 ```bash
