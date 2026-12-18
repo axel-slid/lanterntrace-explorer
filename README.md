@@ -41,6 +41,10 @@ npm run simulator
 
 Then open http://localhost:8000/simulator/. It runs the study's equations (Fisher-KPP, Climate RD, Transport RD, Full mechanistic, Eco-RD, Activity-gravity kernel) on the 0.2° grid over a map, month by month, shows each equation with its live parameter values, and scores the result against the next year's first reports. `npm run simulator:check` confirms the JavaScript port matches the Python study code; `research/export_simulator_data.py` regenerates `simulator/sim-data.js`.
 
+## NetLogo model
+
+Install NetLogo 7 (`brew install --cask netlogo` or https://www.netlogo.org/download), then open `netlogo/LanternTrace.nlogox`. Press setup, then go: the cells grow month by month over a state map, each model's equation prints with its live values, and the average precision updates against the next year's first reports. Tools > BehaviorSpace > "paper check" reruns all six models; at start 2023, month 12 they match the paper (Eco-RD 0.490, Activity-gravity kernel 0.529). `research/export_netlogo_data.py` regenerates the model's data and map images.
+
 For a full local model rebuild:
 
 ```bash
