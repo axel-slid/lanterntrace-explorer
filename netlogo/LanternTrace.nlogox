@@ -34,11 +34,24 @@ to setup
   reset-ticks
 end
 
+; play: one press runs month after month until years-to-run is reached; press again to pause.
+; The kernel model plays one year per step, each year using that year's reports.
 to go
-  if model = "Activity-gravity kernel" [ stop ]
-  if month >= 60 [ stop ]
-  ifelse model = "Eco-RD" [ step-eco ] [ step-rd ]
-  set month month + 1
+  ifelse model = "Activity-gravity kernel" [
+    if target >= max-first-year or target - start-year >= years-to-run [ stop ]
+    set origin origin + 1
+    set target origin + 1
+    ask patches [ set occupied ifelse-value (first-year <= origin) [1] [0] ]
+    compute-kernel
+    set month month + 12
+  ] [
+    if month >= 12 * years-to-run [ stop ]
+    ifelse model = "Eco-RD" [ step-eco ] [ step-rd ]
+    set month month + 1
+    let year origin + 1 + floor ((month - 1) / 12)
+    if year != target [ set target year ]
+  ]
+  place-markers
   score
   write-equation
   recolor
@@ -236,12 +249,12 @@ end
 
 ; ------------------------------------------------------------ scoring
 ; Average precision over land cells not yet reported at the start year;
-; positives are cells first reported in the target year (sklearn's definition).
+; positives are cells first reported in the year being simulated (sklearn's definition).
 to score
   if target > max-first-year [ set ap-score "no data" stop ]
-  let eligible patches with [ land > 0.5 and first-year > origin ]
+  let eligible patches with [ land > 0.5 and first-year >= target ]
   let pairs sort-by [ [a b] -> first a > first b ]
-    [ (list (ifelse-value model = "Activity-gravity kernel" [ risk ] [ u - occupied * u ]) (ifelse-value first-year <= target [ 1 ] [ 0 ])) ] of eligible
+    [ (list (ifelse-value model = "Activity-gravity kernel" [ risk ] [ u - occupied * u ]) (ifelse-value first-year = target [ 1 ] [ 0 ])) ] of eligible
   set positives sum map last pairs
   set candidates length pairs
   let tp 0 let fp 0 let ap 0 let last-recall 0 let i 0
@@ -260,7 +273,7 @@ end
 to-report date-label
   if model = "Activity-gravity kernel" [ report (word "risk for " target) ]
   if month = 0 [ report (word "start: end of " origin) ]
-  report (word item ((month - 1) mod 12) ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"] " " (target + floor ((month - 1) / 12)))
+  report (word item ((month - 1) mod 12) ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"] " " target)
 end
 
 to-report paper-ap
@@ -303,6 +316,7 @@ to draw-map
 end
 
 to place-markers
+  ask markers [ die ]
   ask patches with [ land > 0.5 and first-year <= target ] [
     sprout-markers 1 [
       set shape "square outline"
@@ -351,32 +365,33 @@ end
   <widgets>
     <view x="305" wrappingAllowedX="false" y="10" frameRate="30.0" minPycor="0" height="504" showTickCounter="true" patchSize="10.0" fontSize="10" wrappingAllowedY="false" width="704" tickCounterLabel="months" maxPycor="49" updateMode="1" maxPxcor="69" minPxcor="0"></view>
     <button x="10" y="10" height="40" disableUntilTicks="false" forever="false" kind="Observer" width="90" display="setup">setup</button>
-    <button x="105" y="10" height="40" disableUntilTicks="true" forever="true" kind="Observer" width="90" display="go">go</button>
+    <button x="105" y="10" height="40" disableUntilTicks="true" forever="true" kind="Observer" width="90" display="play / pause">go</button>
     <button x="200" y="10" height="40" disableUntilTicks="true" forever="false" kind="Observer" width="95" display="step">go</button>
     <chooser x="10" y="55" height="45" variable="model" current="4" width="285" display="model"><choice type="string" value="Fisher-KPP"></choice><choice type="string" value="Climate RD"></choice><choice type="string" value="Transport RD"></choice><choice type="string" value="Full mechanistic"></choice><choice type="string" value="Eco-RD"></choice><choice type="string" value="Activity-gravity kernel"></choice></chooser>
-    <chooser x="10" y="105" height="45" variable="start-year" current="7" width="285" display="start-year"><choice type="double" value="2016.0"></choice><choice type="double" value="2017.0"></choice><choice type="double" value="2018.0"></choice><choice type="double" value="2019.0"></choice><choice type="double" value="2020.0"></choice><choice type="double" value="2021.0"></choice><choice type="double" value="2022.0"></choice><choice type="double" value="2023.0"></choice><choice type="double" value="2024.0"></choice><choice type="double" value="2025.0"></choice></chooser>
+    <chooser x="10" y="105" height="45" variable="start-year" current="9" width="285" display="start-year"><choice type="double" value="2014.0"></choice><choice type="double" value="2015.0"></choice><choice type="double" value="2016.0"></choice><choice type="double" value="2017.0"></choice><choice type="double" value="2018.0"></choice><choice type="double" value="2019.0"></choice><choice type="double" value="2020.0"></choice><choice type="double" value="2021.0"></choice><choice type="double" value="2022.0"></choice><choice type="double" value="2023.0"></choice><choice type="double" value="2024.0"></choice><choice type="double" value="2025.0"></choice></chooser>
     <monitor x="10" precision="4" y="155" height="45" fontSize="11" width="140" display="date">date-label</monitor>
     <monitor x="155" precision="4" y="155" height="45" fontSize="11" width="140" display="average precision">ap-score</monitor>
     <monitor x="10" precision="4" y="205" height="45" fontSize="11" width="140" display="new cells to predict">positives</monitor>
     <monitor x="155" precision="4" y="205" height="45" fontSize="11" width="140" display="paper value (month 12)">paper-ap</monitor>
-    <chooser x="10" y="255" height="45" variable="show-layer" current="0" width="285" display="show-layer"><choice type="string" value="spread u / risk"></choice><choice type="string" value="host trees (H)"></choice><choice type="string" value="climate (C)"></choice><choice type="string" value="transport corridors (T)"></choice><choice type="string" value="population (P)"></choice><choice type="string" value="observer effort (E)"></choice></chooser>
-    <switch x="10" y="305" height="33" on="true" variable="show-reported-cells?" width="140" display="show-reported-cells?"></switch>
-    <switch x="155" y="305" height="33" on="true" variable="show-new-reports?" width="140" display="show-new-reports?"></switch>
-    <switch x="10" y="343" height="33" on="false" variable="show-grid?" width="140" display="show-grid?"></switch>
-    <button x="155" y="343" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="140" display="redraw map">draw-map recolor</button>
-    <note x="10" y="385" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Eco-RD parameters</note>
-    <slider x="10" step="0.01" y="405" max="0.5" width="285" display="eco-diffusion" height="33" min="0" direction="Horizontal" default="0.28" variable="eco-diffusion"></slider>
-    <slider x="10" step="0.01" y="441" max="0.5" width="285" display="eco-growth" height="33" min="0" direction="Horizontal" default="0.24" variable="eco-growth"></slider>
-    <slider x="10" step="0.05" y="477" max="1" width="285" display="host-floor" height="33" min="0" direction="Horizontal" default="0" variable="host-floor"></slider>
-    <slider x="10" step="0.05" y="513" max="1" width="285" display="climate-floor" height="33" min="0" direction="Horizontal" default="0" variable="climate-floor"></slider>
-    <slider x="10" step="0.1" y="549" max="3" width="285" display="host-power" height="33" min="0" direction="Horizontal" default="1" variable="host-power"></slider>
-    <slider x="10" step="0.1" y="585" max="3" width="285" display="climate-power" height="33" min="0" direction="Horizontal" default="1.6" variable="climate-power"></slider>
-    <note x="10" y="625" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Physics models: multipliers on each term</note>
-    <slider x="10" step="0.05" y="645" max="3" width="285" display="diffusion-scale" height="33" min="0" direction="Horizontal" default="1" variable="diffusion-scale"></slider>
-    <slider x="10" step="0.05" y="681" max="3" width="285" display="growth-scale" height="33" min="0" direction="Horizontal" default="1" variable="growth-scale"></slider>
-    <slider x="10" step="0.05" y="717" max="3" width="285" display="jump-scale" height="33" min="0" direction="Horizontal" default="1" variable="jump-scale"></slider>
-    <slider x="10" step="0.05" y="753" max="3" width="285" display="drift-scale" height="33" min="0" direction="Horizontal" default="1" variable="drift-scale"></slider>
-    <button x="10" y="793" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="285" display="reset sliders to fitted values">fitted-values</button>
+    <slider x="10" step="1" y="255" max="10" width="285" display="years-to-run" height="33" min="1" direction="Horizontal" default="3" variable="years-to-run"></slider>
+    <chooser x="10" y="292" height="45" variable="show-layer" current="0" width="285" display="show-layer"><choice type="string" value="spread u / risk"></choice><choice type="string" value="host trees (H)"></choice><choice type="string" value="climate (C)"></choice><choice type="string" value="transport corridors (T)"></choice><choice type="string" value="population (P)"></choice><choice type="string" value="observer effort (E)"></choice></chooser>
+    <switch x="10" y="342" height="33" on="true" variable="show-reported-cells?" width="140" display="show-reported-cells?"></switch>
+    <switch x="155" y="342" height="33" on="true" variable="show-new-reports?" width="140" display="show-new-reports?"></switch>
+    <switch x="10" y="380" height="33" on="false" variable="show-grid?" width="140" display="show-grid?"></switch>
+    <button x="155" y="380" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="140" display="redraw map">draw-map recolor</button>
+    <note x="10" y="420" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Eco-RD parameters</note>
+    <slider x="10" step="0.01" y="440" max="0.5" width="285" display="eco-diffusion" height="33" min="0" direction="Horizontal" default="0.28" variable="eco-diffusion"></slider>
+    <slider x="10" step="0.01" y="476" max="0.5" width="285" display="eco-growth" height="33" min="0" direction="Horizontal" default="0.24" variable="eco-growth"></slider>
+    <slider x="10" step="0.05" y="512" max="1" width="285" display="host-floor" height="33" min="0" direction="Horizontal" default="0" variable="host-floor"></slider>
+    <slider x="10" step="0.05" y="548" max="1" width="285" display="climate-floor" height="33" min="0" direction="Horizontal" default="0" variable="climate-floor"></slider>
+    <slider x="10" step="0.1" y="584" max="3" width="285" display="host-power" height="33" min="0" direction="Horizontal" default="1" variable="host-power"></slider>
+    <slider x="10" step="0.1" y="620" max="3" width="285" display="climate-power" height="33" min="0" direction="Horizontal" default="1.6" variable="climate-power"></slider>
+    <note x="10" y="660" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Physics models: multipliers on each term</note>
+    <slider x="10" step="0.05" y="680" max="3" width="285" display="diffusion-scale" height="33" min="0" direction="Horizontal" default="1" variable="diffusion-scale"></slider>
+    <slider x="10" step="0.05" y="716" max="3" width="285" display="growth-scale" height="33" min="0" direction="Horizontal" default="1" variable="growth-scale"></slider>
+    <slider x="10" step="0.05" y="752" max="3" width="285" display="jump-scale" height="33" min="0" direction="Horizontal" default="1" variable="jump-scale"></slider>
+    <slider x="10" step="0.05" y="788" max="3" width="285" display="drift-scale" height="33" min="0" direction="Horizontal" default="1" variable="drift-scale"></slider>
+    <button x="10" y="828" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="285" display="reset sliders to fitted values">fitted-values</button>
     <note x="1019" y="10" backgroundDark="0" fontSize="12" width="250" markdown="false" height="32" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Terms (physics models). With the preset on, setup picks the terms for the chosen model.</note>
     <switch x="1019" y="45" height="33" on="true" variable="use-preset-terms?" width="250" display="use-preset-terms?"></switch>
     <switch x="1019" y="82" height="33" on="true" variable="growth?" width="123" display="growth?"></switch>
@@ -419,5 +434,5 @@ lanterntrace-data.txt and the basemap images are written by research/export_netl
   <turtleShapes><shape name="default" rotatable="true" editableColorIndex="0"><polygon color="-1920102913" filled="true" marked="true"><point x="150" y="5"></point><point x="40" y="250"></point><point x="150" y="205"></point><point x="260" y="250"></point></polygon></shape><shape name="square outline" rotatable="false" editableColorIndex="0"><rectangle endX="285" startY="15" marked="true" color="-1920102913" endY="285" startX="15" filled="false"></rectangle><rectangle endX="270" startY="30" marked="true" color="-1920102913" endY="270" startX="30" filled="false"></rectangle></shape></turtleShapes>
   <linkShapes><shape name="default" curviness="0.0"><lines><line x="-0.2" visible="false"><dash value="0.0"></dash><dash value="1.0"></dash></line><line x="0.0" visible="true"><dash value="1.0"></dash><dash value="0.0"></dash></line><line x="0.2" visible="false"><dash value="0.0"></dash><dash value="1.0"></dash></line></lines><indicator><shape name="link direction" rotatable="true" editableColorIndex="0"><line endX="90" startY="150" marked="true" color="-1920102913" endY="180" startX="150"></line><line endX="210" startY="150" marked="true" color="-1920102913" endY="180" startX="150"></line></shape></indicator></shape></linkShapes>
   <previewCommands>setup repeat 12 [ go ]</previewCommands>
-  <experiments><experiment name="paper check" repetitions="1" sequentialRunOrder="true" runMetricsEveryStep="false" timeLimit="12"><setup>setup</setup><go>go</go><metrics><metric>ap-score</metric><metric>paper-ap</metric></metrics><constants><enumeratedValueSet variable="start-year"><value value="2023"></value></enumeratedValueSet><enumeratedValueSet variable="use-preset-terms?"><value value="true"></value></enumeratedValueSet><enumeratedValueSet variable="model"><value value="&quot;Fisher-KPP&quot;"></value><value value="&quot;Climate RD&quot;"></value><value value="&quot;Transport RD&quot;"></value><value value="&quot;Full mechanistic&quot;"></value><value value="&quot;Eco-RD&quot;"></value><value value="&quot;Activity-gravity kernel&quot;"></value></enumeratedValueSet></constants></experiment></experiments>
+  <experiments><experiment name="paper check" repetitions="1" sequentialRunOrder="true" runMetricsEveryStep="false" timeLimit="12"><setup>setup</setup><go>if model != &quot;Activity-gravity kernel&quot; [ go ]</go><metrics><metric>ap-score</metric><metric>paper-ap</metric></metrics><constants><enumeratedValueSet variable="start-year"><value value="2023"></value></enumeratedValueSet><enumeratedValueSet variable="use-preset-terms?"><value value="true"></value></enumeratedValueSet><enumeratedValueSet variable="model"><value value="&quot;Fisher-KPP&quot;"></value><value value="&quot;Climate RD&quot;"></value><value value="&quot;Transport RD&quot;"></value><value value="&quot;Full mechanistic&quot;"></value><value value="&quot;Eco-RD&quot;"></value><value value="&quot;Activity-gravity kernel&quot;"></value></enumeratedValueSet></constants></experiment></experiments>
 </model>
