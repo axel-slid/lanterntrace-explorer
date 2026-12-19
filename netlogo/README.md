@@ -17,7 +17,7 @@ White outlines: cells reported by the start year. Pink outlines: new reports sin
 | Symbol | Meaning (scaled 0–1) |
 |---|---|
 | u | lanternfly density (the model's state) |
-| H | host trees (tree of heaven) |
+| H | host plants (six food-plant groups) |
 | C | climate suitability |
 | T | transport corridors (roads, rail) |
 | U | urban |

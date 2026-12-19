@@ -1,0 +1,438 @@
+<?xml version="1.0" encoding="utf-8"?>
+<model version="NetLogo 7.0.4" snapToGrid="true">
+  <code><![CDATA[; LanternTrace spread models in NetLogo.
+; Each procedure mirrors a function in the study code (research/ and scripts/build-diffusion-model.py).
+; Grid: 70 x 50 cells of 0.2 degrees, 82-68 W and 37-47 N. pycor 0 is the southern row.
+
+globals [
+  loaded? patch-order layer-lists count-years count-lists ref-ap max-first-year
+  origin target month ap-score positives candidates
+]
+breed [ markers marker ]
+patches-own [
+  idx lat lon land host climate corridor urban elev-b slope-b pop effort first-year counts
+  occupied u suit cond risk shown
+  t-diff t-adv t-growth t-jump buf
+]
+
+; ---------------------------------------------------------------- setup
+to setup
+  clear-patches clear-turtles clear-drawing clear-all-plots clear-output
+  if loaded? != true [ load-data ]
+  assign-patches
+  set origin start-year
+  set target origin + 1
+  set month 0
+  if use-preset-terms? [ apply-preset ]
+  ask patches [ set occupied ifelse-value (first-year <= origin) [1] [0] ]
+  ifelse model = "Activity-gravity kernel" [ compute-kernel ] [ start-state ]
+  draw-map
+  place-markers
+  score
+  write-equation
+  recolor
+  reset-ticks
+end
+
+; play: one press runs month after month until years-to-run is reached; press again to pause.
+; The kernel model plays one year per step, each year using that year's reports.
+to go
+  ifelse model = "Activity-gravity kernel" [
+    if target >= max-first-year or target - start-year >= years-to-run [ stop ]
+    set origin origin + 1
+    set target origin + 1
+    ask patches [ set occupied ifelse-value (first-year <= origin) [1] [0] ]
+    compute-kernel
+    set month month + 12
+  ] [
+    if month >= 12 * years-to-run [ stop ]
+    ifelse model = "Eco-RD" [ step-eco ] [ step-rd ]
+    set month month + 1
+    let year origin + 1 + floor ((month - 1) / 12)
+    if year != target [ set target year ]
+  ]
+  place-markers
+  score
+  write-equation
+  recolor
+  tick
+end
+
+to load-data
+  file-close-all
+  file-open "lanterntrace-data.txt"
+  set layer-lists []
+  set count-lists []
+  while [ not file-at-end? ] [
+    let name file-read
+    let vals file-read
+    ifelse member? "counts" name
+      [ set count-lists lput vals count-lists ]
+      [ set layer-lists lput (list name vals) layer-lists ]
+  ]
+  file-close
+  set count-years layer "countYears"
+  set ref-ap layer "referenceAP"
+  set max-first-year max filter [ y -> y < 9999 ] layer "firstYear"
+  set loaded? true
+end
+
+to-report layer [ name ]
+  report last first filter [ pair -> first pair = name ] layer-lists
+end
+
+to assign-patches
+  ask patches [
+    set idx pxcor + 70 * pycor
+    set lat 37 + (pycor + 0.5) * 0.2
+    set lon -82 + (pxcor + 0.5) * 0.2
+  ]
+  set patch-order sort-on [ idx ] patches
+  let names ["land" "host" "climate" "corridor" "urban" "elevation_barrier" "slope_barrier" "population" "effort" "firstYear"]
+  let lists map [ n -> layer n ] names
+  ask patches [
+    set land item idx item 0 lists
+    set host item idx item 1 lists
+    set climate item idx item 2 lists
+    set corridor item idx item 3 lists
+    set urban item idx item 4 lists
+    set elev-b item idx item 5 lists
+    set slope-b item idx item 6 lists
+    set pop item idx item 7 lists
+    set effort item idx item 8 lists
+    set first-year item idx item 9 lists
+    let i idx
+    set counts map [ year-list -> item i year-list ] count-lists
+  ]
+end
+
+to apply-preset
+  set growth? true
+  set host? false set climate? false set urban? false set elevation? false set slope? false
+  set water? false set corridor? false set jumps? false set advection? false set seasonal? false
+  if model = "Climate RD" [ set climate? true ]
+  if model = "Transport RD" [ set corridor? true set urban? true set jumps? true ]
+  if model = "Full mechanistic" [
+    set host? true set climate? true set elevation? true set slope? true set water? true
+    set corridor? true set urban? true set jumps? true set seasonal? true set advection? true ]
+end
+
+to fitted-values
+  set eco-diffusion 0.28 set eco-growth 0.24 set host-floor 0 set climate-floor 0 set host-power 1 set climate-power 1.6
+  set diffusion-scale 1 set growth-scale 1 set jump-scale 1 set drift-scale 1
+  set kernel-alpha 0.045 set suitability-power 0 set population-power 3 set effort-power 0.25
+end
+
+; ------------------------------------------------- shared numerics
+; scipy.ndimage.gaussian_filter(values, sigma): reflect edges, truncate at 4 sigma.
+to-report gaussian [ vals sigma ]
+  let r floor (4 * sigma + 0.5)
+  let ks (range (0 - r) (r + 1))
+  let w map [ k -> exp (-0.5 * (k / sigma) ^ 2) ] ks
+  let total sum w
+  set w map [ x -> x / total ] w
+  let tmp n-values 3500 [ c -> sum (map [ [wk k] -> wk * item ((reflect (floor (c / 70) + k) 50) * 70 + c mod 70) vals ] w ks) ]
+  report n-values 3500 [ c -> sum (map [ [wk k] -> wk * item (floor (c / 70) * 70 + reflect (c mod 70 + k) 70) tmp ] w ks) ]
+end
+
+to-report reflect [ i n ]
+  let period 2 * n
+  let m i mod period
+  report ifelse-value (m < n) [ m ] [ period - 1 - m ]
+end
+
+to-report clip01 [ x ]
+  report max list 0 (min list 1 x)
+end
+
+; div(k grad u) on this patch: no-flux edges, harmonic face conductivity,
+; each direction weighted to a 20 km reference cell (builder.diffusion_divergence).
+to-report divergence
+  let wy (20 / (0.2 * 111)) ^ 2
+  let wx (20 / (0.2 * 111 * cos lat)) ^ 2
+  let s 0
+  foreach (list
+    (list patch pxcor (max list (pycor - 1) 0) wy)
+    (list patch pxcor (min list (pycor + 1) 49) wy)
+    (list patch (max list (pxcor - 1) 0) pycor wx)
+    (list patch (min list (pxcor + 1) 69) pycor wx)) [ pw ->
+    let p first pw
+    let km [ cond ] of p
+    set s s + last pw * (2 * cond * km / (cond + km + 1e-15)) * ([ u ] of p - u)
+  ]
+  report s / 4
+end
+
+; Start field: max(reported, 0.74 * blur(reported, 0.8)).
+to start-state
+  let blur gaussian (map [ p -> [ occupied ] of p ] patch-order) 0.8
+  ask patches [ set u max list occupied (0.74 * item idx blur) ]
+  if model = "Eco-RD" [
+    ask patches [
+      let h host-floor + (1 - host-floor) * host
+      let c climate-floor + (1 - climate-floor) * climate
+      set suit clip01 (sqrt ((h ^ host-power) * (c ^ climate-power)) * land)
+      set cond land * (0.08 + 0.92 * suit)
+    ]
+  ]
+end
+
+; ---------------------------------------- physics models (one step = one month)
+; du/dt = s(t) 0.19 D div(k grad u) + drift + s(t) 0.13 r g(x) u(1-u) + jumps
+to step-rd
+  let m month mod 12
+  let season ifelse-value seasonal? [ 0.22 + 0.78 * (max list 0 sin ((m - 2) / 12 * 180)) ^ 1.4 ] [ 1 ]
+  ask patches [
+    let r 1
+    if elevation? [ set r r * elev-b ]
+    if slope? [ set r r * slope-b ]
+    set r r * ifelse-value water? [ land ] [ 0.05 + 0.95 * land ]
+    set cond r * (1 + ifelse-value corridor? [ 0.75 * corridor ] [ 0 ])
+  ]
+  ask patches [
+    set t-diff diffusion-scale * 0.19 * season * divergence
+    set t-adv 0
+    if advection? [
+      let south [ u ] of patch pxcor (max list (pycor - 1) 0)
+      let west [ u ] of patch (max list (pxcor - 1) 0) pycor
+      set t-adv drift-scale * (0.018 * (south - u) + 0.012 * (west - u))
+    ]
+    let g 1
+    if host? [ set g g * (0.28 + 0.72 * host) ]
+    if climate? [ set g g * (0.30 + 0.70 * climate) ]
+    if urban? [ set g g * (0.78 + 0.35 * urban) ]
+    set t-growth ifelse-value growth? [ growth-scale * 0.13 * season * g * u * (1 - u) ] [ 0 ]
+    set t-jump 0
+  ]
+  if jumps? [
+    let source map [ p -> [ u * (0.25 + 0.75 * corridor) * (0.35 + 0.65 * urban) ] of p ] patch-order
+    let spread gaussian source 4
+    ask patches [ set t-jump jump-scale * 0.035 * item idx spread * (0.2 + 0.8 * corridor) * (0.25 + 0.75 * host) ]
+  ]
+  ask patches [ set u clip01 ((u + t-diff + t-adv + t-growth + t-jump) * land) ]
+end
+
+; Eco-RD: u <- u + D div(k grad u) + r S(x) u(1-u)
+to step-eco
+  ask patches [
+    set t-diff eco-diffusion * divergence
+    set t-growth eco-growth * suit * u * (1 - u)
+    set t-adv 0 set t-jump 0
+  ]
+  ask patches [ set u clip01 (u + t-diff + t-growth) ]
+end
+
+; ------------------------------------------------ activity-gravity kernel
+; risk_i = [sum_j ln(1+n_j) exp(-alpha d_ij)] * S^s * (0.05+P)^p * (0.05+E)^e
+to compute-kernel
+  let k position origin count-years
+  ask patches [ set buf ln (1 + item k counts) ]
+  let sources [ (list lat lon buf) ] of patches with [ buf > 0 ]
+  ask patches [
+    let my-lat lat
+    let my-lon lon
+    let pressure sum map [ src -> item 2 src * exp (0 - kernel-alpha * distance-km my-lat my-lon item 0 src item 1 src) ] sources
+    let s sqrt ((min list 1 max list 0.001 host) * (min list 1 max list 0.001 climate))
+    set risk pressure * (s ^ suitability-power) * ((0.05 + pop) ^ population-power) * ((0.05 + effort) ^ effort-power)
+  ]
+  let ranked sort-on [ risk ] patches with [ land > 0 ]
+  let n length ranked
+  let i 0
+  foreach ranked [ p -> ask p [ set u i / (n - 1) ] set i i + 1 ]
+end
+
+to-report distance-km [ lat1 lon1 lat2 lon2 ]
+  let dlat (lat1 - lat2) * 111
+  let dlon (lon1 - lon2) * 111 * cos ((lat1 + lat2) / 2)
+  report sqrt (dlon * dlon + dlat * dlat)
+end
+
+; ------------------------------------------------------------ scoring
+; Average precision over land cells not yet reported at the start year;
+; positives are cells first reported in the year being simulated (sklearn's definition).
+to score
+  if target > max-first-year [ set ap-score "no data" stop ]
+  let eligible patches with [ land > 0.5 and first-year >= target ]
+  let pairs sort-by [ [a b] -> first a > first b ]
+    [ (list (ifelse-value model = "Activity-gravity kernel" [ risk ] [ u - occupied * u ]) (ifelse-value first-year = target [ 1 ] [ 0 ])) ] of eligible
+  set positives sum map last pairs
+  set candidates length pairs
+  let tp 0 let fp 0 let ap 0 let last-recall 0 let i 0
+  foreach pairs [ pr ->
+    ifelse last pr = 1 [ set tp tp + 1 ] [ set fp fp + 1 ]
+    if i = candidates - 1 or first item (i + 1) pairs != first pr [
+      let recall tp / positives
+      set ap ap + (recall - last-recall) * tp / (tp + fp)
+      set last-recall recall
+    ]
+    set i i + 1
+  ]
+  set ap-score precision ap 4
+end
+
+to-report date-label
+  if model = "Activity-gravity kernel" [ report (word "risk for " target) ]
+  if month = 0 [ report (word "start: end of " origin) ]
+  report (word item ((month - 1) mod 12) ["Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug" "Sep" "Oct" "Nov" "Dec"] " " target)
+end
+
+to-report paper-ap
+  if start-year != 2023 [ report "start 2023 only" ]
+  let names ["Fisher-KPP" "Climate RD" "Transport RD" "Full mechanistic" "Eco-RD" "Activity-gravity kernel"]
+  report precision item (position model names) ref-ap 3
+end
+
+; ------------------------------------------------------------ display
+to recolor
+  ask patches [ set pcolor cell-color ]
+  ask markers [ set hidden? ifelse-value color = white [ not show-reported-cells? ] [ not show-new-reports? ] ]
+end
+
+to-report cell-color
+  if land <= 0 [ report [14 24 38] ]
+  let v u
+  if show-layer = "host trees (H)" [ set v host ]
+  if show-layer = "climate (C)" [ set v climate ]
+  if show-layer = "transport corridors (T)" [ set v corridor ]
+  if show-layer = "population (P)" [ set v pop ]
+  if show-layer = "observer effort (E)" [ set v effort ]
+  report ramp v
+end
+
+to-report ramp [ v ]
+  let stops [[0 [30 38 36]] [0.05 [43 90 74]] [0.25 [201 232 106]] [0.6 [255 178 90]] [1 [255 90 60]]]
+  set v clip01 v
+  let i 0
+  while [ v > first item (i + 1) stops ] [ set i i + 1 ]
+  let a item i stops
+  let b item (i + 1) stops
+  let f (v - first a) / (first b - first a)
+  report (map [ [x y] -> x + f * (y - x) ] last a last b)
+end
+
+to draw-map
+  clear-drawing
+  import-drawing ifelse-value show-grid? [ "basemap-grid.png" ] [ "basemap.png" ]
+end
+
+to place-markers
+  ask markers [ die ]
+  ask patches with [ land > 0.5 and first-year <= target ] [
+    sprout-markers 1 [
+      set shape "square outline"
+      set size 1
+      set color ifelse-value [ first-year ] of patch-here <= origin [ white ] [ [255 90 210] ]
+    ]
+  ]
+end
+
+to write-equation
+  clear-output
+  if model = "Eco-RD" [
+    output-print "Eco-RD (fitted host-climate reaction-diffusion). One step = one month."
+    output-print (word "u <- u + " eco-diffusion " * div(k(x) grad u) + " eco-growth " * S(x) * u(1 - u)")
+    output-print (word "S(x) = sqrt[ (" host-floor " + " precision (1 - host-floor) 2 " H)^" host-power " * (" climate-floor " + " precision (1 - climate-floor) 2 " C)^" climate-power " ]")
+    output-print "k(x) = land * (0.08 + 0.92 S(x))"
+    output-print "u = density in [0,1], H = host trees, C = climate suitability"
+  ]
+  if model = "Activity-gravity kernel" [
+    output-print "Activity-gravity kernel. One map per year."
+    output-print (word "risk_i = [ sum_j ln(1 + n_j) * exp(-" kernel-alpha " d_ij) ] * S_i^" suitability-power " * (0.05 + P_i)^" population-power " * (0.05 + E_i)^" effort-power)
+    output-print (word "n_j = reports in cell j during " origin ", d_ij = distance in km, S = sqrt(H * C)")
+    output-print "P = population, E = observer effort (both scaled 0-1). Map shows each cell's risk percentile."
+  ]
+  if model != "Eco-RD" and model != "Activity-gravity kernel" [
+    let s ifelse-value seasonal? [ "s(t) " ] [ "" ]
+    output-print (word model ". One step = one month.")
+    output-print (word "du/dt = " s precision (0.19 * diffusion-scale) 3 " div(k(x) grad u)"
+      ifelse-value advection? [ (word " + " drift-scale " (0.018 (u_south - u) + 0.012 (u_west - u))") ] [ "" ]
+      ifelse-value growth? [ (word " + " s precision (0.13 * growth-scale) 3 " g(x) u(1 - u)") ] [ "" ]
+      ifelse-value jumps? [ (word " + " precision (0.035 * jump-scale) 4 " G4[u (0.25 + 0.75T)(0.35 + 0.65U)] (0.2 + 0.8T)(0.25 + 0.75H)") ] [ "" ])
+    output-print (word "k(x) = " ifelse-value elevation? [ "B_elev * " ] [ "" ] ifelse-value slope? [ "B_slope * " ] [ "" ]
+      ifelse-value water? [ "land" ] [ "(0.05 + 0.95 land)" ] ifelse-value corridor? [ " * (1 + 0.75 T)" ] [ "" ])
+    output-print (word "g(x) = " ifelse-value host? [ "(0.28 + 0.72 H) " ] [ "" ] ifelse-value climate? [ "(0.30 + 0.70 C) " ] [ "" ]
+      ifelse-value urban? [ "(0.78 + 0.35 U)" ] [ "" ] ifelse-value (not host? and not climate? and not urban?) [ "1" ] [ "" ])
+    if seasonal? [ output-print "s(t) = 0.22 + 0.78 max(0, sin(pi (m - 2) / 12))^1.4" ]
+    output-print "H host, C climate, T corridor, U urban, G4 = Gaussian blur (sigma 4 cells)"
+  ]
+end
+
+; runs when the model opens, so the map and cells show right away
+to startup
+  setup
+end
+]]></code>
+  <widgets>
+    <view x="305" wrappingAllowedX="false" y="10" frameRate="30.0" minPycor="0" height="504" showTickCounter="true" patchSize="10.0" fontSize="10" wrappingAllowedY="false" width="704" tickCounterLabel="months" maxPycor="49" updateMode="1" maxPxcor="69" minPxcor="0"></view>
+    <button x="10" y="10" height="40" disableUntilTicks="false" forever="false" kind="Observer" width="90" display="setup">setup</button>
+    <button x="105" y="10" height="40" disableUntilTicks="true" forever="true" kind="Observer" width="90" display="play / pause">go</button>
+    <button x="200" y="10" height="40" disableUntilTicks="true" forever="false" kind="Observer" width="95" display="step">go</button>
+    <chooser x="10" y="55" height="45" variable="model" current="4" width="285" display="model"><choice type="string" value="Fisher-KPP"></choice><choice type="string" value="Climate RD"></choice><choice type="string" value="Transport RD"></choice><choice type="string" value="Full mechanistic"></choice><choice type="string" value="Eco-RD"></choice><choice type="string" value="Activity-gravity kernel"></choice></chooser>
+    <chooser x="10" y="105" height="45" variable="start-year" current="9" width="285" display="start-year"><choice type="double" value="2014.0"></choice><choice type="double" value="2015.0"></choice><choice type="double" value="2016.0"></choice><choice type="double" value="2017.0"></choice><choice type="double" value="2018.0"></choice><choice type="double" value="2019.0"></choice><choice type="double" value="2020.0"></choice><choice type="double" value="2021.0"></choice><choice type="double" value="2022.0"></choice><choice type="double" value="2023.0"></choice><choice type="double" value="2024.0"></choice><choice type="double" value="2025.0"></choice></chooser>
+    <monitor x="10" precision="4" y="155" height="45" fontSize="11" width="140" display="date">date-label</monitor>
+    <monitor x="155" precision="4" y="155" height="45" fontSize="11" width="140" display="average precision">ap-score</monitor>
+    <monitor x="10" precision="4" y="205" height="45" fontSize="11" width="140" display="new cells to predict">positives</monitor>
+    <monitor x="155" precision="4" y="205" height="45" fontSize="11" width="140" display="paper value (month 12)">paper-ap</monitor>
+    <slider x="10" step="1" y="255" max="10" width="285" display="years-to-run" height="33" min="1" direction="Horizontal" default="3" variable="years-to-run"></slider>
+    <chooser x="10" y="292" height="45" variable="show-layer" current="0" width="285" display="show-layer"><choice type="string" value="spread u / risk"></choice><choice type="string" value="host trees (H)"></choice><choice type="string" value="climate (C)"></choice><choice type="string" value="transport corridors (T)"></choice><choice type="string" value="population (P)"></choice><choice type="string" value="observer effort (E)"></choice></chooser>
+    <switch x="10" y="342" height="33" on="true" variable="show-reported-cells?" width="140" display="show-reported-cells?"></switch>
+    <switch x="155" y="342" height="33" on="true" variable="show-new-reports?" width="140" display="show-new-reports?"></switch>
+    <switch x="10" y="380" height="33" on="false" variable="show-grid?" width="140" display="show-grid?"></switch>
+    <button x="155" y="380" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="140" display="redraw map">draw-map recolor</button>
+    <note x="10" y="420" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Eco-RD parameters</note>
+    <slider x="10" step="0.01" y="440" max="0.5" width="285" display="eco-diffusion" height="33" min="0" direction="Horizontal" default="0.28" variable="eco-diffusion"></slider>
+    <slider x="10" step="0.01" y="476" max="0.5" width="285" display="eco-growth" height="33" min="0" direction="Horizontal" default="0.24" variable="eco-growth"></slider>
+    <slider x="10" step="0.05" y="512" max="1" width="285" display="host-floor" height="33" min="0" direction="Horizontal" default="0" variable="host-floor"></slider>
+    <slider x="10" step="0.05" y="548" max="1" width="285" display="climate-floor" height="33" min="0" direction="Horizontal" default="0" variable="climate-floor"></slider>
+    <slider x="10" step="0.1" y="584" max="3" width="285" display="host-power" height="33" min="0" direction="Horizontal" default="1" variable="host-power"></slider>
+    <slider x="10" step="0.1" y="620" max="3" width="285" display="climate-power" height="33" min="0" direction="Horizontal" default="1.6" variable="climate-power"></slider>
+    <note x="10" y="660" backgroundDark="0" fontSize="12" width="285" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Physics models: multipliers on each term</note>
+    <slider x="10" step="0.05" y="680" max="3" width="285" display="diffusion-scale" height="33" min="0" direction="Horizontal" default="1" variable="diffusion-scale"></slider>
+    <slider x="10" step="0.05" y="716" max="3" width="285" display="growth-scale" height="33" min="0" direction="Horizontal" default="1" variable="growth-scale"></slider>
+    <slider x="10" step="0.05" y="752" max="3" width="285" display="jump-scale" height="33" min="0" direction="Horizontal" default="1" variable="jump-scale"></slider>
+    <slider x="10" step="0.05" y="788" max="3" width="285" display="drift-scale" height="33" min="0" direction="Horizontal" default="1" variable="drift-scale"></slider>
+    <button x="10" y="828" height="33" disableUntilTicks="false" forever="false" kind="Observer" width="285" display="reset sliders to fitted values">fitted-values</button>
+    <note x="1019" y="10" backgroundDark="0" fontSize="12" width="250" markdown="false" height="32" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Terms (physics models). With the preset on, setup picks the terms for the chosen model.</note>
+    <switch x="1019" y="45" height="33" on="true" variable="use-preset-terms?" width="250" display="use-preset-terms?"></switch>
+    <switch x="1019" y="82" height="33" on="true" variable="growth?" width="123" display="growth?"></switch>
+    <switch x="1146" y="82" height="33" on="false" variable="host?" width="123" display="host?"></switch>
+    <switch x="1019" y="118" height="33" on="false" variable="climate?" width="123" display="climate?"></switch>
+    <switch x="1146" y="118" height="33" on="false" variable="urban?" width="123" display="urban?"></switch>
+    <switch x="1019" y="154" height="33" on="false" variable="elevation?" width="123" display="elevation?"></switch>
+    <switch x="1146" y="154" height="33" on="false" variable="slope?" width="123" display="slope?"></switch>
+    <switch x="1019" y="190" height="33" on="false" variable="water?" width="123" display="water?"></switch>
+    <switch x="1146" y="190" height="33" on="false" variable="corridor?" width="123" display="corridor?"></switch>
+    <switch x="1019" y="226" height="33" on="false" variable="jumps?" width="123" display="jumps?"></switch>
+    <switch x="1146" y="226" height="33" on="false" variable="advection?" width="123" display="advection?"></switch>
+    <switch x="1019" y="262" height="33" on="false" variable="seasonal?" width="123" display="seasonal?"></switch>
+    <note x="1019" y="306" backgroundDark="0" fontSize="12" width="250" markdown="false" height="18" textColorDark="-1" textColorLight="-16777216" backgroundLight="0">Activity-gravity kernel parameters</note>
+    <slider x="1019" step="0.005" y="328" max="0.2" width="250" display="kernel-alpha" height="33" min="0.005" direction="Horizontal" default="0.045" variable="kernel-alpha"></slider>
+    <slider x="1019" step="0.25" y="364" max="3" width="250" display="suitability-power" height="33" min="0" direction="Horizontal" default="0" variable="suitability-power"></slider>
+    <slider x="1019" step="0.25" y="400" max="4" width="250" display="population-power" height="33" min="0" direction="Horizontal" default="3" variable="population-power"></slider>
+    <slider x="1019" step="0.25" y="436" max="2" width="250" display="effort-power" height="33" min="0" direction="Horizontal" default="0.25" variable="effort-power"></slider>
+    <plot x="1019" autoPlotX="true" yMax="0.6" autoPlotY="true" yAxis="AP" y="478" xMin="0.0" height="170" legend="false" xMax="12.0" yMin="0.0" width="250" xAxis="month" display="average precision by month"><setup></setup><update></update><pen interval="1.0" mode="0" display="AP" color="-2674135" legend="true"><setup></setup><update>if is-number? ap-score [ plot ap-score ]</update></pen></plot>
+    <output x="305" y="520" height="150" fontSize="12" width="704"></output>
+  </widgets>
+  <info><![CDATA[## WHAT IS IT?
+
+The LanternTrace spread models for the spotted lanternfly, on the study's 0.2 degree grid (70 x 50 cells, 82-68 W, 37-47 N). Each cell is one patch. The models are the same equations as research/ and score the same as the paper.
+
+## HOW TO USE IT
+
+1. Pick a model and a start year, press setup.
+2. Press go (or step) to grow the spread one month at a time.
+3. Average precision scores the map against the cells first reported in the next year. The paper scores at month 12.
+4. Change sliders or terms, press setup again, and compare.
+5. Tools > BehaviorSpace has an experiment that reruns all models and reports their scores.
+
+White outlines: cells reported by the start year. Pink outlines: new reports in the next year (what the model should predict).
+
+## FILES
+
+lanterntrace-data.txt and the basemap images are written by research/export_netlogo_data.py.
+]]></info>
+  <turtleShapes><shape name="default" rotatable="true" editableColorIndex="0"><polygon color="-1920102913" filled="true" marked="true"><point x="150" y="5"></point><point x="40" y="250"></point><point x="150" y="205"></point><point x="260" y="250"></point></polygon></shape><shape name="square outline" rotatable="false" editableColorIndex="0"><rectangle endX="285" startY="15" marked="true" color="-1920102913" endY="285" startX="15" filled="false"></rectangle><rectangle endX="270" startY="30" marked="true" color="-1920102913" endY="270" startX="30" filled="false"></rectangle></shape></turtleShapes>
+  <linkShapes><shape name="default" curviness="0.0"><lines><line x="-0.2" visible="false"><dash value="0.0"></dash><dash value="1.0"></dash></line><line x="0.0" visible="true"><dash value="1.0"></dash><dash value="0.0"></dash></line><line x="0.2" visible="false"><dash value="0.0"></dash><dash value="1.0"></dash></line></lines><indicator><shape name="link direction" rotatable="true" editableColorIndex="0"><line endX="90" startY="150" marked="true" color="-1920102913" endY="180" startX="150"></line><line endX="210" startY="150" marked="true" color="-1920102913" endY="180" startX="150"></line></shape></indicator></shape></linkShapes>
+  <previewCommands>setup repeat 12 [ go ]</previewCommands>
+  <experiments><experiment name="paper check" repetitions="1" sequentialRunOrder="true" runMetricsEveryStep="false" timeLimit="12"><setup>setup</setup><go>if model != &quot;Activity-gravity kernel&quot; [ go ]</go><metrics><metric>ap-score</metric><metric>paper-ap</metric></metrics><constants><enumeratedValueSet variable="start-year"><value value="2023"></value></enumeratedValueSet><enumeratedValueSet variable="use-preset-terms?"><value value="true"></value></enumeratedValueSet><enumeratedValueSet variable="model"><value value="&quot;Fisher-KPP&quot;"></value><value value="&quot;Climate RD&quot;"></value><value value="&quot;Transport RD&quot;"></value><value value="&quot;Full mechanistic&quot;"></value><value value="&quot;Eco-RD&quot;"></value><value value="&quot;Activity-gravity kernel&quot;"></value></enumeratedValueSet></constants></experiment></experiments>
+</model>
