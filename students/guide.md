@@ -14,9 +14,9 @@ Main result (paper, Table 3): two models that weight each recent report by dista
 
 | File | What it is |
 |---|---|
-| LanternTrace-paper.pdf | The full paper |
-| LanternTrace-guide.docx | This guide |
-| LanternTrace-data.ipynb | Notebook: loads the data, shows where it comes from, builds the grid |
+| Paper.pdf | The full paper |
+| Guide.docx | This guide |
+| Data.ipynb | Notebook: loads the data, shows where it comes from, builds the grid |
 | data/gbif_spotted_lanternfly_reports.csv | All 62,791 GBIF spotted lanternfly records used |
 | data/gbif_metadata.json | How the GBIF snapshot was pulled |
 | data/grid_cells.csv | One row per grid cell: every input layer, first-report year, reports per year |
@@ -119,7 +119,7 @@ n_j = reports in cell j last year, d_ij = distance in km. Plain words: new repor
 # How to run it
 
 1. **NetLogo simulator:** install NetLogo 7 (https://www.netlogo.org/download), open netlogo/LanternTrace.nlogox, press setup, then play / pause. Change sliders and press setup again. netlogo/README.md has the details.
-2. **Notebook:** open LanternTrace-data.ipynb in Jupyter or VS Code and run all cells (needs pandas, numpy and matplotlib).
+2. **Notebook:** open Data.ipynb in Jupyter or VS Code and run all cells (needs pandas, numpy and matplotlib).
 3. **Full study:** clone the GitHub repo and follow its README to rerun every experiment.
 
 # Your job

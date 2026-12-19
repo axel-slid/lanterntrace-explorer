@@ -2,7 +2,7 @@
 """Build students/: data tables, NetLogo model copy and paper copy.
 
 The guide (.docx) and notebook (.ipynb) are written by hand in students/ and
-students/LanternTrace-data.ipynb; this script refreshes everything they read.
+students/Data.ipynb; this script refreshes everything they read.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def main() -> None:
                              *[sim["annualCounts"][y][c] for y in years]])
 
     shutil.copytree(ROOT / "netlogo", OUT / "netlogo", dirs_exist_ok=True)
-    shutil.copy(ROOT / "research" / "paper" / "lanterntrace.pdf", OUT / "LanternTrace-paper.pdf")
+    shutil.copy(ROOT / "research" / "paper" / "lanterntrace.pdf", OUT / "Paper.pdf")
     print("wrote", OUT)
 
 
